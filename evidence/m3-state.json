@@ -1,0 +1,374 @@
+{
+  "apply_records": {},
+  "audit": [
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|GigabitEthernet1/0/3|documented-not-observed|push-to-device",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|GigabitEthernet1/0/1|undocumented|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|GigabitEthernet1/0/2|undocumented|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|10.1.0.1/24|undocumented|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|vlan 15|documented-not-observed|push-to-device",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|vlan 10|undocumented|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN001|vlan 99|undocumented|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "cycle": 1,
+      "dedup_key": "SN002|device|baseline-create|sync-to-sot",
+      "kind": "item-detected",
+      "note": "detected - no ticket, awaiting user decision",
+      "ts_unix": 1797693669
+    },
+    {
+      "aged_items": 0,
+      "cycle": 1,
+      "kind": "cycle-complete",
+      "new_items": 8,
+      "plan_id": "plan-c2ce079adc67e498",
+      "ts_unix": 1797693669,
+      "zero_write": {
+        "ctm_executions": 0,
+        "device_ssh": 0,
+        "forgesot_writes": 0,
+        "tickets_raised": 0
+      }
+    },
+    {
+      "aged_items": 8,
+      "cycle": 2,
+      "kind": "cycle-complete",
+      "new_items": 0,
+      "plan_id": "plan-c2ce079adc67e498",
+      "ts_unix": 1797693669,
+      "zero_write": {
+        "ctm_executions": 0,
+        "device_ssh": 0,
+        "forgesot_writes": 0,
+        "tickets_raised": 0
+      }
+    },
+    {
+      "cycle": 2,
+      "dedup_key": "SN001|vlan 99|undocumented|sync-to-sot",
+      "kind": "ticket-raised-explicit",
+      "note": "user Approve & Raise Ticket action; never auto-raised",
+      "raiser": "asha",
+      "ticket_id": "CHG-M3-LAB-1",
+      "ts_unix": 1797693669
+    }
+  ],
+  "cable_proposals": [
+    {
+      "a_interface": "GigabitEthernet1/0/1",
+      "a_serial": "SN001",
+      "age_secs": 60,
+      "approval_required": true,
+      "auto_created": false,
+      "b_hostname": "sw-pune-02",
+      "b_interface": "GigabitEthernet1/0/1",
+      "b_serial": "SN002",
+      "created_cycle": 2,
+      "executable": false,
+      "expires_cycle": 12,
+      "materiality_hash": "69a27663ef663c733fdafb24b0bd6184cb0a76627b7878bf33486c729473d275",
+      "pair": "SN001/GigabitEthernet1/0/1<->SN002/GigabitEthernet1/0/1",
+      "protocol": "lldp",
+      "reciprocal": true,
+      "state": "proposal",
+      "warning": ""
+    },
+    {
+      "a_interface": "GigabitEthernet1/0/2",
+      "a_serial": "SN001",
+      "age_secs": 60,
+      "approval_required": true,
+      "auto_created": false,
+      "b_hostname": "mystery",
+      "b_interface": "Ethernet1",
+      "b_serial": "SN-UNKNOWN",
+      "created_cycle": 2,
+      "executable": false,
+      "expires_cycle": 12,
+      "materiality_hash": "1142c66d13e6c8aed54a4e8a7f25c3544516c6f3234b93114ac207cf1f698a1e",
+      "pair": "SN001/GigabitEthernet1/0/2<->SN-UNKNOWN/Ethernet1",
+      "protocol": "lldp",
+      "reciprocal": false,
+      "state": "parked-unknown-neighbour",
+      "warning": "neighbour not in observed/intended; parked, not dropped"
+    },
+    {
+      "a_interface": "GigabitEthernet1/0/3",
+      "a_serial": "SN001",
+      "age_secs": 99999,
+      "approval_required": true,
+      "auto_created": false,
+      "b_hostname": "sw-pune-02",
+      "b_interface": "GigabitEthernet1/0/3",
+      "b_serial": "SN002",
+      "created_cycle": 2,
+      "executable": false,
+      "expires_cycle": 12,
+      "materiality_hash": "b8f31e8d6cbebf93c675c6edb9ee0528a4d5cb4db756238a4aafe9681d00ed78",
+      "pair": "SN001/GigabitEthernet1/0/3<->SN002/GigabitEthernet1/0/3",
+      "protocol": "cdp",
+      "reciprocal": false,
+      "state": "parked-stale-evidence",
+      "warning": "neighbour evidence stale; possible spoof/stale LLDP, human review"
+    }
+  ],
+  "cycle": 2,
+  "flap_history": {
+    "SN001|10.1.0.1/24": [
+      "undocumented"
+    ],
+    "SN001|GigabitEthernet1/0/1": [
+      "undocumented"
+    ],
+    "SN001|GigabitEthernet1/0/2": [
+      "undocumented"
+    ],
+    "SN001|GigabitEthernet1/0/3": [
+      "documented-not-observed"
+    ],
+    "SN001|vlan 10": [
+      "undocumented"
+    ],
+    "SN001|vlan 15": [
+      "documented-not-observed"
+    ],
+    "SN001|vlan 99": [
+      "undocumented"
+    ],
+    "SN002|device": [
+      "baseline-create"
+    ]
+  },
+  "items": {
+    "SN001|10.1.0.1/24|undocumented|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "undocumented",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|10.1.0.1/24|undocumented|sync-to-sot",
+      "detail": "static IP on GigabitEthernet1/0/1 not documented; sync locked until approved",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "e3cbe7a79dbea3f675ebcf5c5f0ee59a8b5576c6f5ea5d0caac18149421e9055",
+      "object": "10.1.0.1/24",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": false,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|GigabitEthernet1/0/1|undocumented|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "undocumented",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|GigabitEthernet1/0/1|undocumented|sync-to-sot",
+      "detail": "present on device, not documented; sync locked until ticket approved",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "ed2b273880de078bd7bd27f9444e1371f3d295efa01e5db550edd8f390c5622e",
+      "object": "GigabitEthernet1/0/1",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": false,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|GigabitEthernet1/0/2|undocumented|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "undocumented",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|GigabitEthernet1/0/2|undocumented|sync-to-sot",
+      "detail": "present on device, not documented; sync locked until ticket approved",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "847481bfec9ffe05df38d0c86b58878b9134598bdffd1bcca031c63e06fbcb25",
+      "object": "GigabitEthernet1/0/2",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": false,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|GigabitEthernet1/0/3|documented-not-observed|push-to-device": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "documented-not-observed",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|GigabitEthernet1/0/3|documented-not-observed|push-to-device",
+      "detail": "documented, not observed (neutral label; push is suggestion, human confirms)",
+      "direction": "push-to-device",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "490a107e01f2c8ae6649fe7ac38a0ba4fdb84cccfd71634ac69b4b97744693d0",
+      "object": "GigabitEthernet1/0/3",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": false,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|vlan 10|undocumented|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "undocumented",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|vlan 10|undocumented|sync-to-sot",
+      "detail": "VLAN on device not documented; sync locked until approved",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "e46d9e7275306ab6447b8e161ddab6cb021b97138fd00b7010d7ab856d329740",
+      "object": "vlan 10",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": true,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|vlan 15|documented-not-observed|push-to-device": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "documented-not-observed",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|vlan 15|documented-not-observed|push-to-device",
+      "detail": "documented VLAN not observed",
+      "direction": "push-to-device",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "5b655abf0893e3fa3d56d0cc829fed339fc22636951ae24229d45eeab3038721",
+      "object": "vlan 15",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": true,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    },
+    "SN001|vlan 99|undocumented|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "undocumented",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN001|vlan 99|undocumented|sync-to-sot",
+      "detail": "VLAN on device not documented; sync locked until approved",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "3a8362a45b566b4818e7a6a3494a542d21cca029bad7518cd948aa5f8eb91788",
+      "object": "vlan 99",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": true,
+      "serial": "SN001",
+      "snooze_until_cycle": 0,
+      "state": "ticket-pending",
+      "ticket_id": "CHG-M3-LAB-1"
+    },
+    "SN002|device|baseline-create|sync-to-sot": {
+      "age_cycles": 2,
+      "apply_id": "",
+      "approval_voided": false,
+      "class": "baseline-create",
+      "cooldown_cycles": 0,
+      "dedup_key": "SN002|device|baseline-create|sync-to-sot",
+      "detail": "not in ForgeSoT; manual baseline + approval required",
+      "direction": "sync-to-sot",
+      "evidence_hash": "d64e10e6f2a343d312e0e67229179a325feea1c6248ea110d5f80d3648c47fb6",
+      "first_cycle": 1,
+      "last_cycle": 2,
+      "materiality_hash": "7e1e38797fbd3453111ffadc2515e2a028e2fc807cee3ef6674861d66eb2f502",
+      "object": "device",
+      "plan_id": "plan-c2ce079adc67e498",
+      "rejected_cycle": 0,
+      "security_relevant": false,
+      "serial": "SN002",
+      "snooze_until_cycle": 0,
+      "state": "detected-no-ticket",
+      "ticket_id": ""
+    }
+  },
+  "last_observed": {
+    "SN001": {
+      "cycle": 2,
+      "label": "last observed",
+      "run_id": "m3-run-1"
+    },
+    "SN002": {
+      "cycle": 2,
+      "label": "last observed",
+      "run_id": "m3-run-1"
+    }
+  }
+}

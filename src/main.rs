@@ -1,4 +1,5 @@
 use forgesot_populator::m2::*;
+use forgesot_populator::m3::*;
 use forgesot_populator::{build_plan, human_report, semantics_matrix};
 use serde_json::json;
 use std::process::ExitCode;
@@ -128,7 +129,97 @@ fn run(args: &[String]) -> Result<String, String> {
             let n = Journal::verify(&req(args, "--journal")?)?;
             Ok(format!("journal ok: {n} entries, hash chain intact\n"))
         }
-        _ => Err("forgesot-populator (M1 plan + M2 lab sync)\nusage:\n  \
+        // M3 scheduled cycle: read/plan only, never apply/baseline/ticket.
+        Some("cycle") => {
+            let observed = read_json(&req(args, "--observed")?)?;
+            let intended = if let Some(url) = arg(args, "--sot-url") {
+                let env_name = arg(args, "--token-env")
+                    .unwrap_or_else(|| "POPULATOR_SOT_TOKEN".into());
+                let token = std::env::var(&env_name)
+                    .map_err(|_| format!("token env {env_name} not set"))?;
+                fetch_intended(&SotClient { base: url, token })?
+            } else { read_json(&req(args, "--intended")?)? };
+            let mapping = read_json(&req(args, "--mapping")?)?;
+            let r = run_cycle(&req(args, "--state")?,
+                &arg(args, "--snapshot-dir").unwrap_or_else(|| "snapshots".into()),
+                &observed, &intended, &mapping)?;
+            Ok(cycle_report(&r))
+        }
+        Some("schedule") => {
+            let interval: u64 = arg(args, "--interval-secs")
+                .and_then(|x| x.parse().ok()).unwrap_or(3600);
+            let cycles: u64 = arg(args, "--cycles")
+                .and_then(|x| x.parse().ok()).unwrap_or(1);
+            let mut out = String::new();
+            for i in 0..cycles {
+                if i > 0 { std::thread::sleep(std::time::Duration::from_secs(interval)); }
+                let observed = read_json(&req(args, "--observed")?)?;
+                let intended = read_json(&req(args, "--intended")?)?;
+                let mapping = read_json(&req(args, "--mapping")?)?;
+                let r = run_cycle(&req(args, "--state")?,
+                    &arg(args, "--snapshot-dir").unwrap_or_else(|| "snapshots".into()),
+                    &observed, &intended, &mapping)?;
+                out += &cycle_report(&r);
+            }
+            Ok(out)
+        }
+        Some("snooze") => {
+            let item = snooze(&req(args, "--state")?, &req(args, "--key")?,
+                &req(args, "--by")?, &req(args, "--reason")?,
+                arg(args, "--cycles").and_then(|x| x.parse().ok()).unwrap_or(3))?;
+            Ok(format!("snoozed until cycle {}\n", item["snooze_until_cycle"]))
+        }
+        Some("mark-rejected") => {
+            mark_rejected(&req(args, "--state")?, &req(args, "--key")?,
+                &req(args, "--by")?,
+                arg(args, "--cooldown-cycles").and_then(|x| x.parse().ok()).unwrap_or(3))?;
+            Ok("rejected-locked; sync stays locked, re-raise needs cooldown + justification\n".into())
+        }
+        Some("item-raise-ticket") => {
+            let t = item_raise_ticket(&req(args, "--state")?, &req(args, "--ticket-file")?,
+                &req(args, "--key")?, &req(args, "--ticket-id")?, &req(args, "--raiser")?,
+                &arg(args, "--justification").unwrap_or_default(),
+                arg(args, "--journal").as_deref())?;
+            Ok(format!("ticket {} raised explicitly (pending; sync locked)\n", t.ticket_id))
+        }
+        Some("item-sync-check") => {
+            let msg = item_sync_check(&req(args, "--state")?, &req(args, "--ticket-file")?,
+                &req(args, "--key")?, &req(args, "--raiser")?, &req(args, "--apply-user")?)?;
+            Ok(format!("{msg}\n"))
+        }
+        Some("ctm-handoff") => {
+            let keys: Vec<String> = req(args, "--keys")?
+                .split(';').map(|x| x.trim().to_string()).collect();
+            let provenance = match arg(args, "--provenance") {
+                Some(p) => read_json(&p)?, None => json!({}),
+            };
+            let payload = build_handoff(&req(args, "--state")?, &keys,
+                &req(args, "--confirmer")?, &provenance)?;
+            if let Some(out) = arg(args, "--out") {
+                std::fs::write(&out, serde_json::to_string_pretty(&payload).unwrap())
+                    .map_err(|e| format!("{out}: {e}"))?;
+            }
+            if let Some(url) = arg(args, "--ctm-url") {
+                let env_name = arg(args, "--ctm-token-env")
+                    .unwrap_or_else(|| "FORGECTM_TOKEN".into());
+                let token = std::env::var(&env_name)
+                    .map_err(|_| format!("ctm token env {env_name} not set"))?;
+                let device_id: i64 = req(args, "--ctm-device-id")?
+                    .parse().map_err(|_| "bad --ctm-device-id")?;
+                let delivered = deliver_handoff(&url, &token, &payload, device_id)?;
+                return Ok(format!("handoff delivered (advisory only, no push/approval bypass)\n{}\n",
+                    serde_json::to_string_pretty(&delivered).unwrap()));
+            }
+            Ok(format!("handoff payload built (not delivered, never auto-queued)\n{}\n",
+                serde_json::to_string_pretty(&payload).unwrap()))
+        }
+        Some("cables") => {
+            let observed = read_json(&req(args, "--observed")?)?;
+            let intended = read_json(&req(args, "--intended")?)?;
+            let proposals = cable_proposals(&observed, &intended, 0, 10, 3600);
+            Ok(format!("{}\n", serde_json::to_string_pretty(&proposals).unwrap()))
+        }
+        _ => Err("forgesot-populator (M1 plan + M2 lab sync + M3 schedule/handoff)\nusage:\n  \
             plan --observed F --intended F --mapping F [--out F] [--report F]\n  \
             semantics\n  \
             raise-ticket --observed F --mapping F --sot-url URL [--token-env E] \

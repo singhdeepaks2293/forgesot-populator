@@ -1,4 +1,4 @@
-# ForgeSoT Populator Adaptor — M1 plan-only + M2 lab sync
+# ForgeSoT Populator Adaptor — M1 plan-only + M2 lab sync + M3 schedule/handoff
 
 Standalone adaptor that will populate ForgeSoT from molecule-new collected
 data under strict governance (plan v3.1: Muse + Sonnet + Qwen4-Max + ChatGPT
@@ -121,3 +121,62 @@ molecule-new export, SSH host-key identity against a real device,
 ForgeSoT server-side capability verification (does not exist yet),
 true packet capture (CAP_NET_RAW dropped in this VM; proxy wire summary
 instead), TLS client, GUI/scheduling (M3/M4). No prod, no device write.
+
+## M3 scheduled diff + ForgeCTM handoff
+
+Scheduled cycles refresh diff/conflicts automatically and do nothing else:
+no ForgeSoT write, no ticket raised, no baseline, no ForgeCTM execution, no
+device SSH. Items are detected locally ("detected — no ticket, awaiting
+your decision"), deduplicated by device+object+class+direction, aged per
+cycle, snapshotted immutably per cycle. Snooze expires and is audited;
+security items (mgmt/VLAN/VRF/emergency/re-parenting) cannot be snoozed.
+Flapping escalates. Rejected items stay locked with re-raise cooldown +
+new justification. Stale = "last observed" local metadata only.
+
+Undocumented/conflict sync stays locked until a human hits raise-ticket
+(explicit CLI action) and ITSM approves; evidence updates on the same
+ticket, material change voids approval. Emergency-unreconciled items get
+no ForgeCTM rollback handoff and retro ticket stays mandatory even if a
+direct write reconciles them (flagged, not closed).
+
+ForgeCTM handoff: human-confirmed documented-not-observed items only,
+provenance class visible, hash/direction/plan pinned, never auto-queued.
+ForgeCTM has no external drift intake route (push plans accept
+render|remediation only), so delivery verifies the CTM device and requests
+an advisory remediation plan; push-plan creation, SoD approval and
+RunForge execution remain ForgeCTM operator actions. Adaptor never pushes.
+
+Cables are proposal-first: both-ends CDP/LLDP + known neighbour + fresh
+evidence = proposal; unknown neighbour parked, stale/one-sided parked with
+spoof warning, cable move = removal+create. Nothing auto-created.
+
+```bash
+# one scheduled cycle (intended from fixture, or GET-only from lab ForgeSoT)
+cargo run -- cycle --observed fixtures/m3-observed.json \
+  --intended fixtures/m3-intended.json --mapping fixtures/mapping.json \
+  --state evidence/m3-state.json --snapshot-dir evidence/m3-snapshots
+# daemon-style: interval + bounded cycles (cron/systemd can call `cycle` too)
+cargo run -- schedule --interval-secs 3600 --cycles 1 \
+  --observed fixtures/m3-observed.json --intended fixtures/m3-intended.json \
+  --mapping fixtures/mapping.json --state evidence/m3-state.json
+cargo run -- cables --observed fixtures/m3-observed.json --intended fixtures/m3-intended.json
+# full lab proof: view-only ForgeSoT cycle (proxy GET-only) + ForgeCTM handoff
+python3 scripts/e2e_m3.py
+```
+
+Replication in simple words: every cycle the adaptor only looks and writes
+a local report. It cannot change ForgeSoT, cannot raise a ticket, cannot
+push to a device. A human decides each item: raise ticket to accept the
+device change into ForgeSoT, or confirm drift handoff to ForgeCTM, which
+then runs its own approval before any push.
+
+M3 verified live (local lab): E2E 12/12 — view-only scheduler token
+(write 403), cycle wire GET-only through recording proxy, dedup/ageing,
+immutable snapshots, ticket lock/unlock, ForgeCTM lab login/device/
+advisory remediation plan, zero push plans created by adaptor.
+Unit: cargo 34/34 (M1 17 + M2 7 + M3 10).
+
+M3 NOT verified: live molecule-new scheduled export, live itsm-bridge,
+ForgeCTM external drift intake (route does not exist), cable creation,
+true packet capture (proxy fallback, see CAPTURE-LOG), GUI (M4).
+No prod, no device write, no GitHub push without owner say-so.

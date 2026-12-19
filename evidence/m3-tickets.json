@@ -1,0 +1,19 @@
+{
+  "tickets": [
+    {
+      "approver": "priya-l3",
+      "batch_hash": "3a8362a45b566b4818e7a6a3494a542d21cca029bad7518cd948aa5f8eb91788",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797780069,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN001": "3a8362a45b566b4818e7a6a3494a542d21cca029bad7518cd948aa5f8eb91788"
+      },
+      "raiser": "asha",
+      "state": "approved",
+      "sys_id": "",
+      "ticket_id": "CHG-M3-LAB-1"
+    }
+  ]
+}

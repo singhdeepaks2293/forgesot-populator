@@ -1,0 +1,34 @@
+{
+  "adaptor_never_pushes_device": true,
+  "auto_queued": false,
+  "direction": "push-to-device",
+  "executable": false,
+  "handoff_hash": "95148790a1f2b4c8242c679c2ae6fec03da81eb4c36e1484f19d54e0e59b143b",
+  "human_confirmed_by": "priya-l3",
+  "items": [
+    {
+      "age_cycles": 2,
+      "dedup_key": "SN001|GigabitEthernet1/0/3|documented-not-observed|push-to-device",
+      "detail": "documented, not observed (neutral label; push is suggestion, human confirms)",
+      "direction": "push-to-device",
+      "materiality_hash": "490a107e01f2c8ae6649fe7ac38a0ba4fdb84cccfd71634ac69b4b97744693d0",
+      "object": "GigabitEthernet1/0/3",
+      "provenance": {
+        "provenance_class": "human-engineered",
+        "source": "forgesot-intended"
+      },
+      "serial": "SN001"
+    }
+  ],
+  "note": "ForgeCTM has no external drift intake route; operator creates push plan from render/remediation inside ForgeCTM. Approval never bypassed.",
+  "plan_id": "plan-c2ce079adc67e498",
+  "requires_forgectm": [
+    "simulation",
+    "separation-of-duties approval",
+    "hash-pinned push plan",
+    "RunForge execution",
+    "pre/post checks",
+    "rollback"
+  ],
+  "schema": "forgesot-populator/forgectm-handoff/1"
+}

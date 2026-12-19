@@ -56,3 +56,14 @@ All five findings implemented in `src/m2.rs`; `scripts/e2e_m2.py` re-run
 unknown/forged/expired/hash-mismatch denials, adaptor 403s, direct-delete
 second-person + conditional restore, journal hash-chain verify.
 True pcap verification still owed on a host with CAP_NET_RAW/tcpdump.
+
+
+## M3 scheduled cycle + ForgeCTM handoff (2026-12-19)
+Question: prove scheduled cycle sends no writes and handoff creates no push.
+Capture attempt: same VM limit (CAP_NET_RAW dropped, no tcpdump) — recording
+proxy fallback, NOT packet capture. Evidence `evidence/m3-capture-summary.json`:
+cycle wire = GET /api/v1/devices, /interfaces, /vlans only (2 cycles), zero
+POST/PATCH/DELETE through proxy. Scheduler token view-only: direct write
+attempt outside cycle returned 403 from ForgeSoT RBAC. ForgeCTM lab:
+health/device/advisory remediation plan 201, push-plans list empty after
+handoff. True pcap still owed on owner's server.

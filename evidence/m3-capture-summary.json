@@ -1,0 +1,15 @@
+{
+ "method": "recording-http-proxy (NOT packet capture: CAP_NET_RAW dropped in VM)",
+ "listen_port": 18200,
+ "target_port": 18199,
+ "requests": 6,
+ "http_requests": {
+  "GET /api/v1/devices": 2,
+  "GET /api/v1/interfaces": 2,
+  "GET /api/v1/vlans": 2
+ },
+ "http_statuses": {
+  "200": 6
+ },
+ "note": "method/path/status only; no headers/bodies/tokens stored"
+}

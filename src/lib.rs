@@ -5,6 +5,7 @@
 //! presents an authorized decision workflow (plan v3.1).
 
 pub mod m2;
+pub mod m3;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
