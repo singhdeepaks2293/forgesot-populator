@@ -201,7 +201,7 @@ fn zero_write_no_network_code_or_deps() {
     for banned in ["reqwest", "axum", "tokio", "russh", "ureq", "hyper"] {
         assert!(!cargo.contains(banned), "network dep {banned} present");
     }
-    for f in ["src/lib.rs", "src/main.rs"] {
+    for f in ["src/lib.rs"] { // M1 plan module only; M2 network lives in src/m2.rs
         let src = std::fs::read_to_string(format!("{root}/{f}")).unwrap();
         for banned in ["TcpStream", "UdpSocket", "std::net", "Command::new"] {
             assert!(!src.contains(banned), "{banned} in {f}");

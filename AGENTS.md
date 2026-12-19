@@ -1,5 +1,2 @@
 # AGENTS.md
-ForgeSoT Populator Adaptor. M1 = plan-only fixture reconciliation. Zero writes:
-no ForgeSoT API, no ticket, no device SSH, no network code at all in M1.
-Milestones gated separately; M2+ only on owner explicit say-so.
-Plan: ~/workspace/forgesot-populator-plan-v3.md (v3.1). Honest fixture labels.
+ForgeSoT Populator Adaptor. M1 plan-only fixture (zero-write plan mode). M2 lab sync: ticket-gated create-only to lab ForgeSoT only, adaptor token view/add (+device change for primary IP), never delete; direct delete second-person. No prod/device/GitHub push without owner say-so per gate. Plan: ~/workspace/forgesot-populator-plan-v3.md (v3.1). Honest fixture vs live labels. Capture evidence in CAPTURE-LOG.md (proxy summary; true pcap owed, CAP_NET_RAW dropped in VM).

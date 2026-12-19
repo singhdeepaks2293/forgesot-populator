@@ -1,0 +1,116 @@
+{
+  "tickets": [
+    {
+      "approver": "l3-priya",
+      "batch_hash": "53dff869a0d16e60cb562fd2c15b35904b080d351e22a06d9ab50c7793128c84",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776773,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "f10971f52942dce908c3871fc2aef4853e97bb07baa176661cf12395ad9e7c60",
+        "SN003": "f83942e58a21920a9ec118403075f7762f0cda66586233d3a21408007878aed9"
+      },
+      "raiser": "operator-asha",
+      "state": "approved",
+      "sys_id": "",
+      "ticket_id": "CHG-LAB-1"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776773,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "approved",
+      "sys_id": "",
+      "ticket_id": "CHG-LAB-2"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776773,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "rejected",
+      "sys_id": "",
+      "ticket_id": "CHG-REJ"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776774,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "cancelled",
+      "sys_id": "",
+      "ticket_id": "CHG-CAN"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776774,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "unknown",
+      "sys_id": "",
+      "ticket_id": "CHG-UNK"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797690434,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "approved",
+      "sys_id": "",
+      "ticket_id": "CHG-EXP"
+    },
+    {
+      "approver": "l3-priya",
+      "batch_hash": "915626c0328f68977ef515dd36a13cfbc874cdd2a3de9a73421db9d2c9e9de5d",
+      "content_version": "1",
+      "direction": "sync-to-sot",
+      "expires_at_unix": 1797776774,
+      "instance": "lab-fixture",
+      "line_hashes": {
+        "SN002": "0989bdb3328e4aa1782cfb7773be65ee9cbece2bcc5e029fd96ff99f6a05e9ad",
+        "SN003": "11bfbf5002b343bd7d9266f46c6067096093399e80d25515fb472402353a017e"
+      },
+      "raiser": "operator-asha",
+      "state": "approved",
+      "sys_id": "",
+      "ticket_id": "CHG-HASH"
+    }
+  ]
+}

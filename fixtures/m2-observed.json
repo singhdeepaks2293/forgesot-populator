@@ -1,0 +1,15 @@
+{"manifest":{"run_id":"lab-run-1","collected_at":"2026-12-19T14:00:00Z","collector_version":"fixture","parser_version":"fixture"},
+ "devices":[
+  {"serial":"SN002","hostname":"sw-pune-02.example.com","mgmt_ip":"10.0.0.2","platform":"EOS","manufacturer":"Arista","model":"DCS-7050","software":"4.30.1","host_key_fingerprint":"SHA256:labkey002","completeness":{"interfaces":true,"vlans":true,"ips":true},
+   "interfaces":[
+    {"name":"Ethernet1","description":"mgmt uplink password=hunter2","mode":"access","vlans":[10],"vrf":"","admin_status":"up","mtu_configured":1500,"speed_negotiated":1000,"oper_status":"up",
+     "ips":[{"address":"10.0.0.2/24","kind":"static"},{"address":"10.0.0.254/24","kind":"hsrp-vip"}]},
+    {"name":"Ethernet2","description":"trunk to core","mode":"trunk","vlans":"10,20-21","vrf":"prod","admin_status":"up",
+     "ips":[{"address":"10.2.0.2/30","kind":"static"}]}],
+   "vlans":[{"id":10,"name":"users"},{"id":20,"name":"servers"},{"id":21,"name":"voice"}]},
+  {"serial":"SN003","hostname":"sw-pune-03","mgmt_ip":"10.0.0.3","platform":"EOS","manufacturer":"Arista","model":"DCS-7050","completeness":{"interfaces":true,"vlans":true,"ips":true},
+   "interfaces":[
+    {"name":"Ethernet1","description":"mgmt","mode":"access","vlans":[10],"vrf":"","admin_status":"up",
+     "ips":[{"address":"10.0.0.3/24","kind":"static"}]}],
+   "vlans":[{"id":10,"name":"users"}]}
+ ]}

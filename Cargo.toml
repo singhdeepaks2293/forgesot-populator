@@ -1,9 +1,9 @@
 [package]
 name = "forgesot-populator"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "ForgeSoT Populator Adaptor M1 - plan-only fixture reconciliation (zero writes, no network)"
+description = "ForgeSoT Populator Adaptor - M1 plan-only + M2 ticket-gated create-only lab sync"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

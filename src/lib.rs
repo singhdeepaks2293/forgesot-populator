@@ -1,8 +1,10 @@
 //! ForgeSoT Populator Adaptor — M1 plan-only fixture reconciliation.
-//! Zero writes by construction: no network, HTTP, SSH, or ForgeSoT client code
-//! exists in this crate. Input is fixture JSON files; output is a plan report.
+//! M1 plan mode is zero-write (this module has no network code). M2 lab sync
+//! lives in `m2` (ticket-gated create-only, lab ForgeSoT only).
 //! The adaptor never decides who is wrong; it classifies differences and
 //! presents an authorized decision workflow (plan v3.1).
+
+pub mod m2;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};

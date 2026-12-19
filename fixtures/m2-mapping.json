@@ -1,0 +1,1 @@
+{"version":"mapping-1","location":"Pune DC","role":"access-switch","namespace":"Global","vlan_group":"pune","derive_prefixes":true,"expected_host_keys":{"SN002":"SHA256:labkey002"}}
