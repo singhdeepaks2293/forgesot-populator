@@ -1,0 +1,13 @@
+{"devices":[
+  {"serial":"SN001","hostname":"sw-pune-01","mgmt_ip":"10.0.0.1","platform":"EOS","etag":"v3","last_observed":"2026-12-18",
+   "interfaces":[
+    {"name":"GigabitEthernet1/0/1","description":"uplink","mode":"trunk","vlans":[10,20,21],"vrf":"","admin_status":"up","mtu_configured":1500,
+     "ips":[{"address":"10.1.0.1/24","kind":"static"}]},
+    {"name":"GigabitEthernet1/0/3","description":"documented","mode":"access","vlans":[10],"vrf":"","admin_status":"up","ips":[]}],
+   "vlans":[{"id":10,"name":"users"},{"id":15,"name":"ULL"}]},
+  {"serial":"SN009","hostname":"sw-old","mgmt_ip":"10.0.0.9","platform":"EOS","last_observed":"2026-12-01","interfaces":[],"vlans":[]}
+ ],
+ "direct_delete_requests":[
+  {"device_serial":"SN001","object":"vlan 15","requester":"priya-l3","confirmer":"priya-l3","before_image":{"id":15,"name":"ULL"}},
+  {"device_serial":"SN001","object":"vlan 16","requester":"priya-l3","confirmer":"admin-raj","before_image":{"id":16,"name":"old"}}
+ ]}

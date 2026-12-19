@@ -1,0 +1,42 @@
+{
+ "devices": [
+  {
+   "serial": "SN001",
+   "hostname": "sw-pune-01.example.com",
+   "mgmt_ip": "10.0.0.1",
+   "platform": "EOS",
+   "completeness": {
+    "interfaces": true,
+    "vlans": true,
+    "ips": true
+   },
+   "interfaces": [
+    {
+     "name": "GigabitEthernet1/0/1",
+     "description": "uplink",
+     "mode": "trunk",
+     "vlans": [
+      10,
+      20,
+      21
+     ],
+     "vrf": "",
+     "admin_status": "up",
+     "ips": [
+      {
+       "address": "10.1.0.1/24",
+       "kind": "static"
+      }
+     ],
+     "mtu_configured": 1500
+    }
+   ],
+   "vlans": [
+    {
+     "id": 10,
+     "name": "users"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{"manifest":{"run_id":"run-1","collected_at":"2026-12-19T10:00:00Z","collector_version":"fixture","parser_version":"fixture"},
+ "devices":[
+  {"serial":"SN001","hostname":"sw-pune-01.example.com","mgmt_ip":"10.0.0.1","platform":"EOS","completeness":{"interfaces":true,"vlans":true,"ips":true},
+   "interfaces":[
+    {"name":"Gi1/0/1","description":"uplink","mode":"trunk","vlans":"10,20-21","vrf":"","admin_status":"up","speed_negotiated":1000,"oper_status":"up","mtu_effective":1500,
+     "ips":[{"address":"10.1.0.1/24","kind":"static"},{"address":"10.1.0.254/24","kind":"hsrp-vip"}]},
+    {"name":"Gi1/0/2","description":"new port","mode":"access","vlans":[99],"vrf":"","admin_status":"up","ips":[]}],
+   "vlans":[{"id":10,"name":"users"},{"id":99,"name":"rogue"}]},
+  {"serial":"SN002","hostname":"sw-pune-02","mgmt_ip":"10.0.0.2","platform":"EOS","completeness":{"interfaces":true,"vlans":true,"ips":true},
+   "interfaces":[],"vlans":[]}
+ ]}
