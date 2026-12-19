@@ -1,5 +1,6 @@
 use forgesot_populator::m2::*;
 use forgesot_populator::m3::*;
+use forgesot_populator::m4::{load_users, serve, ServeConfig};
 use forgesot_populator::{build_plan, human_report, semantics_matrix};
 use serde_json::json;
 use std::process::ExitCode;
@@ -219,7 +220,24 @@ fn run(args: &[String]) -> Result<String, String> {
             let proposals = cable_proposals(&observed, &intended, 0, 10, 3600);
             Ok(format!("{}\n", serde_json::to_string_pretty(&proposals).unwrap()))
         }
-        _ => Err("forgesot-populator (M1 plan + M2 lab sync + M3 schedule/handoff)\nusage:\n  \
+        Some("serve") => {
+            let cfg = ServeConfig {
+                bind: arg(args, "--bind").unwrap_or_else(|| "127.0.0.1:8642".into()),
+                ui: !args.iter().any(|a| a == "--no-ui"),
+                state_path: arg(args, "--state").unwrap_or_else(|| "evidence/m3-state.json".into()),
+                snapshot_dir: arg(args, "--snapshot-dir").unwrap_or_else(|| "evidence/m3-snapshots".into()),
+                ticket_file: arg(args, "--ticket-file").unwrap_or_else(|| "evidence/m3-tickets.json".into()),
+                journal_path: arg(args, "--journal").unwrap_or_else(|| "evidence/journal.jsonl".into()),
+                observed_path: arg(args, "--observed").unwrap_or_else(|| "fixtures/m3-observed.json".into()),
+                intended_path: arg(args, "--intended").unwrap_or_else(|| "fixtures/m3-intended.json".into()),
+                mapping_path: arg(args, "--mapping").unwrap_or_else(|| "fixtures/mapping.json".into()),
+                schedule_path: arg(args, "--schedule-file").unwrap_or_else(|| "evidence/m4-schedule.json".into()),
+                users: load_users(&req(args, "--users")?)?,
+            };
+            serve(cfg)?;
+            Ok(String::new())
+        }
+        _ => Err("forgesot-populator (M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops)\nusage:\n  \
             plan --observed F --intended F --mapping F [--out F] [--report F]\n  \
             semantics\n  \
             raise-ticket --observed F --mapping F --sot-url URL [--token-env E] \
@@ -229,7 +247,7 @@ fn run(args: &[String]) -> Result<String, String> {
             --ticket-file F --ticket-id ID --raiser USER --apply-user USER --journal F [--serials a,b]\n  \
             direct-delete --sot-url URL --entity devices --id ID --requester U --confirmer U --reason R --journal F\n  \
             restore --sot-url URL --journal F --seq N\n  \
-            journal-verify --journal F".into()),
+            journal-verify --journal F\n  serve [--no-ui] [--bind 127.0.0.1:8642] --users users.json [--state F] [--ticket-file F] [--journal F]".into()),
     }
 }
 

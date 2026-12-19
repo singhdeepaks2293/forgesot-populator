@@ -1,0 +1,98 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ForgeSoT Populator — M4</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+header{padding:14px 20px;background:#1e293b;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+h1{font-size:18px;margin:0}.badge{background:#334155;border-radius:10px;padding:2px 9px;font-size:12px}
+.warn{background:#7c2d12}.ok{background:#14532d}nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 20px}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px 13px;cursor:pointer}
+button.ghost{background:#334155}button.danger{background:#b91c1c}button:disabled{opacity:.45}
+main{padding:0 20px 30px}section{display:none}section.on{display:block}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #334155;padding:5px 8px;text-align:left}
+.card{background:#1e293b;border-radius:8px;padding:12px;margin:10px 0}pre{white-space:pre-wrap;font-size:12px}
+input,select{background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.big{font-size:26px}</style>
+</head><body>
+<header><h1>ForgeSoT Populator</h1><span class="badge">M4 GUI + operations</span>
+<span class="badge warn">LAB — fixture adapters, NOT live molecule-new / ITSM / ForgeSoT write</span>
+<span id="who" class="badge">not signed in</span>
+<input id="token" type="password" placeholder="Bearer token" size="26">
+<button onclick="login()">Sign in</button></header>
+<nav id="tabs"></nav><main id="main"></main>
+<script>
+const SCREENS=["Dashboard","Manual Run","Schedule","Diff","Conflicts & Tickets","Apply Queues","Baseline","Cables","Journal / Audit","Governance"];
+let cur="Dashboard";
+const tok=()=>sessionStorage.getItem("pop_token")||"";
+async function api(m,p,b){const r=await fetch(p,{method:m,headers:{"Authorization":"Bearer "+tok(),"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined});
+ const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(r.status+" "+(d.error||"")); return d;}
+const esc=x=>String(x??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function table(rows,cols){if(!rows.length)return "<p>None.</p>";return "<table><tr>"+cols.map(c=>"<th>"+c+"</th>").join("")+"</tr>"+
+ rows.map(r=>"<tr>"+cols.map(c=>"<td>"+esc(r[c])+"</td>").join("")+"</tr>").join("")+"</table>";}
+function show(name){cur=name;document.querySelectorAll("#tabs button").forEach(b=>b.className=b.textContent===name?"":"ghost");render();}
+document.getElementById("tabs").innerHTML=SCREENS.map(s=>`<button class="ghost" onclick="show('${s}')">${s}</button>`).join("");
+async function login(){sessionStorage.setItem("pop_token",document.getElementById("token").value.trim());render();}
+async function act(fn){try{const d=await fn();alert(JSON.stringify(d,null,1).slice(0,1200));render();}
+ catch(e){alert("Refused / error: "+e.message);}}
+async function render(){const m=document.getElementById("main");
+ try{const me=await api("GET","/api/me");
+  document.getElementById("who").textContent=me.username+" · "+me.role+" · "+me.permissions.join(",");
+  if(cur==="Dashboard"){const s=await api("GET","/api/status");
+   m.innerHTML=`<div class="grid"><div class="card">Cycle<div class="big">${s.cycle}</div></div>
+   <div class="card">Items<div class="big">${s.items_total}</div>${esc(JSON.stringify(s.items_by_class))}</div>
+   <div class="card">Tickets (fixture)<div class="big">${s.tickets_total}</div></div>
+   <div class="card">Cable proposals<div class="big">${s.cable_proposals}</div></div></div>
+   <div class="card"><h3>Adapter health</h3>${table(Object.entries(s.adapters).map(([k,v])=>({adapter:k,state:v.state,note:v.note})),["adapter","state","note"])}</div>
+   <div class="card"><h3>Rules</h3>${s.rules.map(r=>"<div>• "+esc(r)+"</div>").join("")}</div>`;}
+  else if(cur==="Manual Run"){m.innerHTML=`<div class="card"><h3>Manual Run trigger</h3>
+   <p>Run is <b>manual only, never scheduled</b>. Plan only — nothing applied, no ticket raised.</p>
+   <button onclick="act(()=>api('POST','/api/run',{}))">Run plan now</button>
+   <button class="ghost" onclick="act(()=>api('POST','/api/cycle',{}))">Run one diff/conflict cycle (read/plan only)</button></div>`;}
+  else if(cur==="Schedule"){const s=await api("GET","/api/schedule");
+   m.innerHTML=`<div class="card"><h3>Schedule — Diff/Conflicts only</h3><pre>${esc(JSON.stringify(s,null,1))}</pre>
+   <label>Interval secs <input id="iv" type="number" value="${s.interval_secs}"></label>
+   <label><input id="en" type="checkbox" ${s.enabled?"checked":""}> enabled</label>
+   <button onclick="act(()=>api('POST','/api/schedule',{interval_secs:+document.getElementById('iv').value,enabled:document.getElementById('en').checked}))">Save (Admin/L3)</button>
+   <p>Scheduled cycles never run/apply/baseline/raise tickets — server refuses such config.</p></div>`;}
+  else if(cur==="Diff"){const d=await api("GET","/api/diff");
+   m.innerHTML=`<div class="card"><h3>Diff</h3><p>${esc(d.label)}</p>${table(d.items,["serial","object","class","direction","state","age_cycles","detail"])}</div>`;}
+  else if(cur==="Conflicts & Tickets"){const c=await api("GET","/api/conflicts");const t=await api("GET","/api/tickets");
+   m.innerHTML=`<div class="card"><h3>Conflicts — sync locked till ticket approved</h3><p>${esc(c.note)}</p>
+   ${c.items.map(i=>`<div class="card"><b>${esc(i.serial)} ${esc(i.object)}</b> ${esc(i.class)} · ${esc(i.state)} · ticket ${esc(i.ticket_id||"none — detected, awaiting your decision")}<br>
+   <button onclick="raiseT('${esc(i.dedup_key)}')">Approve &amp; Raise Ticket</button>
+   <button class="ghost" onclick="act(()=>api('POST','/api/items/sync-check',{key:'${esc(i.dedup_key)}'}))">Sync unlock check</button>
+   <button class="ghost" onclick="snoozeI('${esc(i.dedup_key)}')">Snooze</button></div>`).join("")||"<p>None.</p>"}</div>
+   <div class="card"><h3>Tickets (${esc(t.provider)})</h3>${table(t.tickets,["ticket_id","state","raiser","approver","direction"])}</div>`;}
+  else if(cur==="Apply Queues"){const q=await api("GET","/api/queues");
+   m.innerHTML=`<div class="card"><h3>Adaptor Sync → ForgeSoT</h3>${table(q.adaptor_sync,["serial","object","class","state","ticket_id"])}</div>
+   <div class="card"><h3>ForgeCTM Push → device (human-confirmed only)</h3>${table(q.forgectm_push,["serial","object","class","state","age_cycles"])}
+   <button onclick="handoff()">Confirm selected drift handoff to ForgeCTM</button><p>${esc(q.note)}</p></div>`;}
+  else if(cur==="Baseline"){m.innerHTML=`<div class="card"><h3>Baseline — enumerated serials, cap 20</h3>
+   <p>No selectors, no whole-network. Plan only here; write needs ticket approval (M2 path).</p>
+   <input id="serials" size="50" placeholder="SN002,SN003">
+   <button onclick="act(()=>api('POST','/api/baseline/plan',{serials:document.getElementById('serials').value.split(',').map(x=>x.trim()).filter(Boolean)}))">Baseline plan</button></div>`;}
+  else if(cur==="Cables"){const c=await api("GET","/api/cables");
+   m.innerHTML=`<div class="card"><h3>Cable proposals</h3><p>${esc(c.note)}</p>${table(c.proposals,["pair","protocol","state","warning","approval_required"])}</div>`;}
+  else if(cur==="Journal / Audit"){const j=await api("GET","/api/journal");
+   m.innerHTML=`<div class="card"><h3>Journal / audit</h3><p>Hash chain: ${esc(JSON.stringify(j.verify))} · ${esc(j.note)}</p>
+   ${table(j.entries.slice(-40),["seq","kind","ticket_id","raiser","approver"])}</div>`;}
+  else if(cur==="Governance"){const g=await api("GET","/api/governance");
+   m.innerHTML=`<div class="grid"><div class="card">% direct<div class="big">${g.pct_resolved_via_direct}%</div>
+   direct ${g.direct_write_or_delete_count} vs ticket-approved ${g.ticket_approved_count}</div>
+   <div class="card">Emergency unreconciled<div class="big">${g.emergency_unreconciled.length}</div></div>
+   <div class="card">Snoozed / events<div class="big">${g.snoozed} / ${g.snooze_events}</div>expiries ${g.snooze_expiries}</div>
+   <div class="card">Stale approvals<div class="big">${g.stale_approvals.length}</div>pending ${g.pending_tickets}</div>
+   <div class="card">Rejected-locked<div class="big">${g.rejected_locked}</div>voided ${g.approval_voided} · flap ${g.flap_escalated}</div></div>
+   <div class="card"><pre>${esc(JSON.stringify(g,null,1))}</pre></div>`;}
+ }catch(e){m.innerHTML=`<div class="card"><h3>Sign in required</h3><p>${esc(e.message)}</p>
+  <p>Paste your Bearer token above. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}
+function raiseT(key){const id=prompt("Ticket ID (explicit human raise; ITSM approval is step 2):","CHG-");
+ if(id&&confirm("Approve & Raise Ticket "+id+" for:\n"+key))act(()=>api("POST","/api/items/raise-ticket",{key,ticket_id:id,confirm:true}));}
+function snoozeI(key){const r=prompt("Snooze reason (audited; security items refused):");
+ if(r)act(()=>api("POST","/api/items/snooze",{key,reason:r,cycles:3}));}
+async function handoff(){const q=await api("GET","/api/queues");
+ const keys=q.forgectm_push.filter(i=>i.class==="documented-not-observed").map(i=>i.dedup_key);
+ if(!keys.length)return alert("No documented-not-observed items.");
+ if(confirm("Human-confirm ForgeCTM handoff for "+keys.length+" drift item(s)?\nNever auto-queued; ForgeCTM SoD approval still required."))
+  act(()=>api("POST","/api/ctm-handoff",{keys,confirm:true}));}
+show("Dashboard");
+</script></body></html>

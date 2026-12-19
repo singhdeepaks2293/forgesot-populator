@@ -67,3 +67,14 @@ POST/PATCH/DELETE through proxy. Scheduler token view-only: direct write
 attempt outside cycle returned 403 from ForgeSoT RBAC. ForgeCTM lab:
 health/device/advisory remediation plan 201, push-plans list empty after
 handoff. True pcap still owed on owner's server.
+
+## M4 GUI + operations (2026-12-20)
+Question: prove GUI/API auth + RBAC and that cycle/run send no external
+writes. Capture attempt: same VM limit (CAP_NET_RAW dropped, no
+tcpdump) — HTTP client wire log fallback, NOT packet capture. Evidence
+`evidence/m4-e2e-summary.json`: 39/39 checks, method/path/status log for
+GUI 200, --no-ui 404, 401 unauth, 403 role negatives, cycle with
+tickets_before == tickets_after and zero_write counters, explicit
+ticket raise only with confirm. GUI HTML evidence `evidence/m4-gui.html`
+(no headless browser in VM; no screenshot claimed). True pcap still
+owed on owner's server.

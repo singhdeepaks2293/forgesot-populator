@@ -1,0 +1,254 @@
+{
+ "checks_passed": 39,
+ "checks": [
+  "GUI 200 with all screens",
+  "--no-ui GUI 404",
+  "--no-ui API works",
+  "unauth 401",
+  "bad token 401",
+  "OpenAPI routes",
+  "403 view-vic /api/run",
+  "403 view-vic /api/cycle",
+  "403 view-vic /api/items/raise-ticket",
+  "403 svc-adaptor /api/direct-write",
+  "403 svc-adaptor /api/direct-delete",
+  "403 op-asha /api/direct-write",
+  "403 l2-raj /api/direct-delete",
+  "403 op-asha /api/schedule",
+  "403 l1-asha /api/tickets/decide",
+  "viewer read-only perms",
+  "manual run plan-only",
+  "cycle zero external writes, no auto ticket",
+  "schedule auto-ticket refused 400",
+  "schedule diff/conflict only saved",
+  "conflicts listed, no ticket yet",
+  "raise without confirm refused",
+  "Approve & Raise Ticket explicit",
+  "sync locked while pending",
+  "operator cannot decide (fixture approver)",
+  "L3 fixture decide, labelled",
+  "sync unlocked after approval",
+  "two queues present",
+  "handoff without confirm refused",
+  "handoff payload, not delivered/auto-queued",
+  "baseline cap 20 enforced",
+  "baseline enumerated plan",
+  "direct-delete self-confirm 403",
+  "direct-delete second-person ok, SoT not configured 503",
+  "direct-write reason required",
+  "cables proposal-first",
+  "journal hash chain ok",
+  "governance dashboard data",
+  "diff neutral label"
+ ],
+ "wire_log": [
+  {
+   "method": "GET",
+   "path": "/api/health",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/health",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/",
+   "status": 404
+  },
+  {
+   "method": "GET",
+   "path": "/api/status",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/status",
+   "status": 401
+  },
+  {
+   "method": "GET",
+   "path": "/api/status",
+   "status": 401
+  },
+  {
+   "method": "GET",
+   "path": "/api/openapi.json",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/run",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/cycle",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/items/raise-ticket",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-write",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-delete",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-write",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-delete",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/schedule",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/tickets/decide",
+   "status": 403
+  },
+  {
+   "method": "GET",
+   "path": "/api/me",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/run",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/cycle",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/schedule",
+   "status": 400
+  },
+  {
+   "method": "POST",
+   "path": "/api/schedule",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/conflicts",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/items/raise-ticket",
+   "status": 400
+  },
+  {
+   "method": "POST",
+   "path": "/api/items/raise-ticket",
+   "status": 201
+  },
+  {
+   "method": "POST",
+   "path": "/api/items/sync-check",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/tickets/decide",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/tickets/decide",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/items/sync-check",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/queues",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/ctm-handoff",
+   "status": 400
+  },
+  {
+   "method": "POST",
+   "path": "/api/ctm-handoff",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/baseline/plan",
+   "status": 400
+  },
+  {
+   "method": "POST",
+   "path": "/api/baseline/plan",
+   "status": 200
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-delete",
+   "status": 403
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-delete",
+   "status": 503
+  },
+  {
+   "method": "POST",
+   "path": "/api/direct-write",
+   "status": 400
+  },
+  {
+   "method": "GET",
+   "path": "/api/cables",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/journal",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/governance",
+   "status": 200
+  },
+  {
+   "method": "GET",
+   "path": "/api/diff",
+   "status": 200
+  }
+ ],
+ "capture": "HTTP client log only, NOT packet capture; true pcap owed on host with CAP_NET_RAW/tcpdump",
+ "gui_evidence": "evidence/m4-gui.html (no headless browser in VM; HTML evidence)",
+ "fixture_labels": "molecule/itsm/forgesot-write/forgectm not live-connected"
+}
