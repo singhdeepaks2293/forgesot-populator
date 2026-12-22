@@ -33,8 +33,11 @@ fn mint_alg(claims: &Value, alg: &str) -> String {
 }
 fn now() -> i64 { forgesot_populator::m2::now_unix() }
 fn claims(issuer: &str, roles: &[&str]) -> Value {
-    json!({"iss": issuer, "aud": "forgesot-populator", "sub": "user-42",
-        "preferred_username": "sso-asha", "roles": roles,
+    claims_as(issuer, "sso-asha", "user-42", roles)
+}
+fn claims_as(issuer: &str, username: &str, sub: &str, roles: &[&str]) -> Value {
+    json!({"iss": issuer, "aud": "forgesot-populator", "sub": sub,
+        "preferred_username": username, "roles": roles,
         "iat": now(), "exp": now() + 3600})
 }
 
@@ -42,6 +45,7 @@ fn claims(issuer: &str, roles: &[&str]) -> Value {
 struct FakeState {
     nonce: String, roles: Vec<String>, aud: String, exp_offset: i64,
     iss_override: String, client_value: String, verifier_seen: String,
+    username: String, sub: String,
 }
 fn start_fake() -> (String, Arc<Mutex<FakeState>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -53,6 +57,7 @@ fn start_fake() -> (String, Arc<Mutex<FakeState>>) {
         iss_override: String::new(),
         client_value: ["fake", "client", "value"].join("-"),
         verifier_seen: String::new(),
+        username: "sso-asha".into(), sub: "user-42".into(),
     }));
     let (b, st) = (base.clone(), Arc::clone(&state));
     std::thread::spawn(move || {
@@ -99,7 +104,7 @@ fn start_fake() -> (String, Arc<Mutex<FakeState>>) {
                 assert!(!s.verifier_seen.is_empty(), "PKCE verifier required");
                 let iss = if s.iss_override.is_empty() { b.clone() }
                     else { s.iss_override.clone() };
-                let mut c = claims(&iss, &[]);
+                let mut c = claims_as(&iss, &s.username.clone(), &s.sub.clone(), &[]);
                 c["roles"] = json!(s.roles);
                 c["aud"] = json!(s.aud);
                 c["exp"] = json!(now() + s.exp_offset);
@@ -371,10 +376,174 @@ fn break_glass_preserved_with_and_without_sso() {
     assert!(!format!("{full:?}").contains("x-y"), "secret never in Debug");
 }
 
+fn temp_users_file(name: &str, doc: &Value) -> String {
+    let path = std::env::temp_dir()
+        .join(format!("pop-m6-{name}-{}.json", std::process::id()));
+    std::fs::write(&path, serde_json::to_string_pretty(doc).unwrap()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn load_users_migrates_local_admin_and_persists_preserving_fields() {
+    let hash = sha256_hex(b"tok-local-admin");
+    let stored_hash = hash.to_uppercase();
+    let path = temp_users_file("migrate", &json!({
+        "version": 1, "owner_note": "keep top level",
+        "users": [
+            {"username": "admin", "role": "admin", "token_sha256": stored_hash,
+             "display_name": "Local break glass", "limits": {"max": 3},
+             "tags": ["ops"]},
+            {"username": "view-vic", "role": "viewer",
+             "token_sha256": sha256_hex(b"tok-view-vic"), "note": "keep me"},
+        ]}));
+    let users = load_users(&path).unwrap();
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].username, "breakglass-admin");
+    assert_eq!(users[0].role, "admin");
+    assert_eq!(users[0].token_sha256, hash, "same token keeps working");
+    assert_eq!(users[0].auth_source, "break-glass");
+    assert_eq!(users[1].username, "view-vic");
+    // Persisted: only the username value changed; hash (exact stored
+    // string), role and unknown fields at both levels survive.
+    let persisted: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(persisted["version"], 1);
+    assert_eq!(persisted["owner_note"], "keep top level");
+    assert_eq!(persisted["users"][0]["username"], "breakglass-admin");
+    assert_eq!(persisted["users"][0]["role"], "admin");
+    assert_eq!(persisted["users"][0]["token_sha256"], stored_hash);
+    assert_eq!(persisted["users"][0]["display_name"], "Local break glass");
+    assert_eq!(persisted["users"][0]["limits"], json!({"max": 3}));
+    assert_eq!(persisted["users"][0]["tags"], json!(["ops"]));
+    assert_eq!(persisted["users"][1]["username"], "view-vic");
+    assert_eq!(persisted["users"][1]["note"], "keep me");
+    // Idempotent: reloading the migrated file changes nothing on disk.
+    let after_first = std::fs::read_to_string(&path).unwrap();
+    let again = load_users(&path).unwrap();
+    assert_eq!(again[0].username, "breakglass-admin");
+    assert_eq!(again[0].token_sha256, hash);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), after_first,
+        "already migrated file is not rewritten");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn load_users_renames_only_admin_username_with_admin_role() {
+    // admin/viewer stays, other-name/admin stays, an existing
+    // breakglass-admin on its own is already migrated: no rename, no
+    // conflict, file untouched.
+    let path = temp_users_file("only", &json!({"users": [
+        {"username": "admin", "role": "viewer",
+         "token_sha256": sha256_hex(b"tok-admin-viewer")},
+        {"username": "lead-priya", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-lead-priya")},
+        {"username": "breakglass-admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-local-admin")},
+    ]}));
+    let before = std::fs::read_to_string(&path).unwrap();
+    let users = load_users(&path).unwrap();
+    let names: Vec<&str> = users.iter().map(|u| u.username.as_str()).collect();
+    assert_eq!(names, ["admin", "lead-priya", "breakglass-admin"]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before,
+        "no migration needed = no rewrite");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn load_users_conflict_with_existing_breakglass_admin_fails_loudly() {
+    let path = temp_users_file("conflict", &json!({"users": [
+        {"username": "admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-local-admin"), "note": "old local"},
+        {"username": "breakglass-admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-other-account"), "note": "different"},
+    ]}));
+    let before = std::fs::read_to_string(&path).unwrap();
+    let err = load_users(&path).unwrap_err();
+    assert!(err.contains("'admin'") && err.contains("breakglass-admin"), "{err}");
+    assert!(err.contains("refusing") && err.contains("merge or drop"), "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before,
+        "conflict leaves both accounts untouched, never merged/dropped");
+    let _ = std::fs::remove_file(&path);
+    // Two local admin/admin accounts are likewise refused, not merged.
+    let path = temp_users_file("conflict2", &json!({"users": [
+        {"username": "admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-local-admin")},
+        {"username": "admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-second-admin")},
+    ]}));
+    let before = std::fs::read_to_string(&path).unwrap();
+    assert!(load_users(&path).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn oidc_admin_and_local_breakglass_admin_are_separate_accounts() {
+    let (base, fake) = start_fake();
+    let path = temp_users_file("separate", &json!({"users": [
+        {"username": "admin", "role": "admin",
+         "token_sha256": sha256_hex(b"tok-local-admin")},
+        {"username": "view-vic", "role": "viewer",
+         "token_sha256": sha256_hex(b"tok-view-vic")},
+    ]}));
+    let mut c = cfg(Some(&base));
+    c.users = load_users(&path).unwrap();
+    assert!(c.users.iter().all(|u| u.username != "admin"),
+        "no local account keeps the name admin");
+    // Local token: same token as before, new name.
+    let (status, doc) = me(&c, &bearer("tok-local-admin"));
+    assert_eq!(status, 200);
+    assert_eq!(doc["username"], "breakglass-admin");
+    assert_eq!(doc["role"], "admin");
+    assert_eq!(doc["auth_source"], "break-glass");
+    // Molecule OIDC admin (preferred_username admin): shadow admin,
+    // via login session and via Bearer JWT.
+    {
+        let mut f = fake.lock().unwrap();
+        f.username = "admin".into();
+        f.sub = "molecule-admin".into();
+        f.roles = vec!["admin".into()];
+    }
+    let (session, cb) = login(&c, &fake);
+    assert_eq!(cb.status, 302, "{}", cb.body);
+    let (status, doc) = me(&c, &cookie_h(&session));
+    assert_eq!(status, 200);
+    assert_eq!(doc["username"], "admin");
+    assert_eq!(doc["role"], "admin");
+    assert_eq!(doc["auth_source"], "oidc-session");
+    let jwt = mint(&claims_as(&base, "admin", "molecule-admin", &["admin"]));
+    let (status, doc) = me(&c, &bearer(&jwt));
+    assert_eq!(status, 200);
+    assert_eq!(doc["username"], "admin");
+    assert_eq!(doc["role"], "admin");
+    assert_eq!(doc["auth_source"], "oidc-bearer");
+    // Shadow login did not touch the local account, and vice versa.
+    assert_eq!(me(&c, &bearer("tok-local-admin")).1["username"],
+        "breakglass-admin");
+    assert_eq!(c.oidc_state.shadow_by_username("admin").unwrap().role, "admin");
+    assert!(c.oidc_state.shadow_by_username("breakglass-admin").is_none());
+    // Second-person delete: the two admins confirm each other (503 =
+    // authorized, SoT write not configured in lab), neither confirms
+    // itself (403) — the collision fix in action.
+    for (headers, confirmer, want) in [
+        (cookie_h(&session), "breakglass-admin", 503),
+        (bearer("tok-local-admin"), "admin", 503),
+        (cookie_h(&session), "admin", 403),
+        (bearer("tok-local-admin"), "breakglass-admin", 403),
+    ] {
+        let r = route_req(&c, "POST", "/api/direct-delete", &headers,
+            &json!({"confirmer": confirmer, "reason": "lab check"}));
+        assert_eq!(r.status, want, "confirmer {confirmer}: {}", r.body);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 #[test]
 fn gui_and_openapi_show_molecule_login() {
     assert!(GUI_HTML.contains("Login with Molecule"));
     assert!(GUI_HTML.contains("/auth/oidc/login"));
+    assert!(GUI_HTML.contains("breakglass-admin"),
+        "GUI explains local admin signs in as breakglass-admin");
     let doc = openapi_doc();
     for p in ["/auth/oidc/login", "/auth/oidc/callback", "/auth/logout"] {
         assert!(doc["paths"].as_object().unwrap().contains_key(p), "{p}");

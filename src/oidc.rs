@@ -4,7 +4,11 @@
 //! (iss/aud/exp/nbf/iat with 60s skew, nonce on id_token), server-side
 //! session cookie, shadow users with role downgrade sync, and API Bearer
 //! OIDC tokens verified the same way. Local break-glass token users
-//! (M4 users file) are preserved unchanged and work with or without SSO.
+//! (M4 users file) work with or without SSO; the one rename is the SSO
+//! admin collision migration in `m4::load_users`: a local `admin`
+//! account with role `admin` becomes `breakglass-admin` (same token
+//! hash/role), so a Molecule OIDC user with preferred_username `admin`
+//! is a separate shadow `admin`, never the same account.
 //!
 //! Contract (env, secret by reference only, never logged):
 //!   MOLECULE_OIDC_ISSUER, MOLECULE_OIDC_CLIENT_ID (default

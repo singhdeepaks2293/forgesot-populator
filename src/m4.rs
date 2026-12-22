@@ -39,23 +39,140 @@ pub struct ServeConfig {
     pub oidc_state: std::sync::Arc<OidcState>,
 }
 
+/// Local break-glass admin name after the SSO collision migration.
+/// Molecule's OIDC user may legitimately be `admin` (preferred_username
+/// `admin`, role `admin`); that shadow user keeps the name `admin`, so
+/// the local users-file account must not share it — audit attribution,
+/// no-self-approval and direct-delete second-person checks all compare
+/// usernames, and two different people must never compare equal.
+pub const BREAKGLASS_ADMIN_USERNAME: &str = "breakglass-admin";
+
+/// Load the local break-glass users file.
+///
+/// SSO admin collision migration: a local account with username `admin`
+/// AND role `admin` (only that exact pair) is renamed to
+/// `breakglass-admin`, preserving its `token_sha256`, role and every
+/// other JSON field (unknown top-level and per-user fields included;
+/// only the `username` value changes). The same token keeps working;
+/// `/api/me` then reports `breakglass-admin` / `admin` / `break-glass`,
+/// while a Molecule OIDC `admin` is a separate shadow user reporting
+/// `admin` / `admin` / `oidc-session` or `oidc-bearer`.
+///
+/// The rename always applies in memory. Persisting it back to the users
+/// file is best-effort: a read-only secret mount must not break serve,
+/// so a failed write warns and continues (the migration simply
+/// re-applies on every start until the file is updated). Already
+/// migrated files are untouched (idempotent, no rewrite).
+///
+/// If `breakglass-admin` already exists as a different account (or
+/// there are several local `admin`/`admin` accounts), loading fails
+/// loudly and the file is left byte-identical: accounts are never
+/// merged or dropped to make the rename fit — resolve it manually.
 pub fn load_users(path: &str) -> Result<Vec<User>, String> {
+    load_users_inner(path, |p, text| {
+        std::fs::write(p, text).map_err(|e| e.to_string())
+    })
+}
+
+fn load_users_inner(path: &str,
+                    persist: impl FnOnce(&str, &str) -> Result<(), String>)
+                    -> Result<Vec<User>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("users {path}: {e}"))?;
-    let doc: Value = serde_json::from_str(&text).map_err(|e| format!("users malformed: {e}"))?;
+    let mut doc: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("users malformed: {e}"))?;
     let arr = doc.get("users").and_then(|x| x.as_array())
         .ok_or("users file needs {\"users\":[...]}")?;
     let mut out = vec![];
-    for u in arr {
+    let mut migrate: Vec<usize> = vec![];
+    let mut breakglass_exists = false;
+    for (i, u) in arr.iter().enumerate() {
         let (username, role, hash) = (s(u, "username"), s(u, "role"), s(u, "token_sha256"));
         if username.is_empty() || hash.len() != 64
             || !matches!(role.as_str(), "admin"|"l3"|"l2"|"l1"|"operator"|"viewer"|"adaptor") {
             return Err(format!("bad user entry {username}/{role} (role or token_sha256)"));
         }
+        if username == BREAKGLASS_ADMIN_USERNAME { breakglass_exists = true; }
+        if username == "admin" && role == "admin" { migrate.push(i); }
         out.push(User { username, role, token_sha256: hash.to_lowercase(),
             auth_source: "break-glass".into() });
     }
     if out.is_empty() { return Err("users file empty; refusing unauthenticated serve".into()); }
+    if migrate.len() > 1 {
+        return Err(format!(
+            "users file has {} local 'admin' accounts with role admin; refusing \
+             to start rather than merge or drop accounts to migrate them to \
+             '{BREAKGLASS_ADMIN_USERNAME}' — keep one, rename/remove the rest \
+             manually in {path}", migrate.len()));
+    }
+    if let Some(&idx) = migrate.first() {
+        if breakglass_exists {
+            return Err(format!(
+                "users file has both a local 'admin' account (role admin) and a \
+                 '{BREAKGLASS_ADMIN_USERNAME}' account; refusing to start rather \
+                 than merge or drop either account — the local admin must become \
+                 '{BREAKGLASS_ADMIN_USERNAME}' so Molecule OIDC 'admin' stays a \
+                 separate user, so rename/remove one manually in {path}"));
+        }
+        out[idx].username = BREAKGLASS_ADMIN_USERNAME.into();
+        // Mutate only the username value in the parsed document, so the
+        // token hash, role and any unknown fields survive the rewrite.
+        if let Some(entry) = doc.get_mut("users")
+            .and_then(|x| x.as_array_mut())
+            .and_then(|a| a.get_mut(idx))
+            .and_then(|e| e.as_object_mut())
+        {
+            entry.insert("username".into(), json!(BREAKGLASS_ADMIN_USERNAME));
+        }
+        let rendered = serde_json::to_string_pretty(&doc).unwrap() + "\n";
+        match persist(path, &rendered) {
+            Ok(()) => eprintln!(
+                "users: migrated local break-glass 'admin' (role admin) to \
+                 '{BREAKGLASS_ADMIN_USERNAME}' in {path} (token hash and role \
+                 unchanged; Molecule OIDC 'admin' is a separate shadow user)"),
+            Err(e) => eprintln!(
+                "warning: users: migrated local break-glass 'admin' (role admin) \
+                 to '{BREAKGLASS_ADMIN_USERNAME}' in memory only; could not \
+                 persist to {path}: {e} (read-only secret mount?); serve \
+                 continues and the migration re-applies on every start until \
+                 the users file is updated"),
+        }
+    }
     Ok(out)
+}
+
+#[cfg(test)]
+mod load_users_tests {
+    use super::*;
+
+    /// Read-only secret mount: persisting the migration fails, loading
+    /// still succeeds with the rename applied in memory, the file on
+    /// disk is untouched, and re-loading re-applies the same rename.
+    /// (A chmod-based test would not fail when tests run as root, so
+    /// the persist step is injected failing instead.)
+    #[test]
+    fn migration_continues_when_users_file_not_writable() {
+        let path = std::env::temp_dir()
+            .join(format!("pop-load-users-readonly-{}.json", std::process::id()));
+        let path = path.to_string_lossy().into_owned();
+        let doc = json!({"users": [{"username": "admin", "role": "admin",
+            "token_sha256": sha256_hex(b"tok-local-admin"),
+            "note": "keep me"}]});
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        for _ in 0..2 {
+            let users = load_users_inner(&path, |_, _| {
+                Err("Read-only file system (os error 30)".to_string())
+            }).expect("read-only users file must not break serve");
+            assert_eq!(users.len(), 1);
+            assert_eq!(users[0].username, BREAKGLASS_ADMIN_USERNAME);
+            assert_eq!(users[0].role, "admin");
+            assert_eq!(users[0].token_sha256, sha256_hex(b"tok-local-admin"));
+            assert_eq!(users[0].auth_source, "break-glass");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before,
+                "failed persist leaves the file untouched");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 /// Permission matrix, server-side. action: read|run|cycle|schedule|raise|
@@ -73,7 +190,10 @@ pub fn permitted(role: &str, action: &str) -> bool {
 
 /// Auth order: break-glass local token, OIDC Bearer JWT, OIDC session
 /// cookie. Role matrix + approve gates are identical for every source;
-/// viewer stays read-only and Admin/L3 gates are unchanged.
+/// viewer stays read-only and Admin/L3 gates are unchanged. The local
+/// admin account is `breakglass-admin` (see load_users migration), so
+/// an OIDC shadow user named `admin` is a different account here, never
+/// merged with the local one.
 fn authenticate(cfg: &ServeConfig, headers: &[(String, String)]) -> Option<User> {
     let auth_header = headers.iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
@@ -785,7 +905,7 @@ async function render(){const m=document.getElementById("main");
    <div class="card">Rejected-locked<div class="big">${g.rejected_locked}</div>voided ${g.approval_voided} · flap ${g.flap_escalated}</div></div>
    <div class="card"><pre>${esc(JSON.stringify(g,null,1))}</pre></div>`;}
  }catch(e){m.innerHTML=`<div class="card"><h3>Sign in required</h3><p>${esc(e.message)}</p>
-  <p>Use <b>Login with Molecule</b> (SSO) above, or paste a break-glass token. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}
+  <p>Use <b>Login with Molecule</b> (SSO) above, or paste a break-glass token. The local admin token signs in as <b>breakglass-admin</b>; Molecule SSO <b>admin</b> is a separate user. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}
 function raiseT(key){const id=prompt("Ticket ID (explicit human raise; ITSM approval is step 2):","CHG-");
  if(id&&confirm("Approve & Raise Ticket "+id+" for:\n"+key))act(()=>api("POST","/api/items/raise-ticket",{key,ticket_id:id,confirm:true}));}
 function snoozeI(key){const r=prompt("Snooze reason (audited; security items refused):");

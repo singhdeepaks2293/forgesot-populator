@@ -270,8 +270,9 @@ device write, no GitHub push/deploy without owner say-so.
 
 Molecule is the identity provider (OIDC, ES256); this adaptor is a
 relying party only. GUI gets **Login with Molecule**; the local
-break-glass token login (M4 users file) is preserved unchanged and
-works with or without SSO configured.
+break-glass token login (M4 users file) works with or without SSO
+configured (one rename only — see the admin collision migration
+below).
 
 Contract (env only, secret by reference, never logged/committed):
 
@@ -315,22 +316,54 @@ token as `Authorization: Bearer <JWT>`; it is verified the same way
 `auth_source`: `break-glass` | `oidc-session` | `oidc-bearer`;
 `/api/status` reports the `sso` block.
 
+Admin name collision migration: Molecule's own admin user arrives
+over OIDC as preferred_username `admin` with role `admin`, so the
+local break-glass account must not also be called `admin` — audit
+attribution, no-self-approval and direct-delete second-person checks
+compare usernames, and two different people must never compare
+equal. On startup `load_users` renames a local users-file account
+with username `admin` AND role `admin` (only that exact pair) to
+`breakglass-admin`, preserving its `token_sha256`, role and every
+other JSON field (unknown top-level and per-user fields included).
+The same token keeps working; `/api/me` reports
+`breakglass-admin` / `admin` / `break-glass` for it, while the
+Molecule OIDC admin is a separate shadow user reporting
+`admin` / `admin` / `oidc-session` (login) or `oidc-bearer` (API
+JWT), and the two can second-person-confirm each other's deletes.
+The rename always applies in memory and is persisted back to the
+users file best-effort: on a read-only secret mount the write fails,
+serve warns and continues, and the migration re-applies on every
+start until the file is updated. Already-migrated files are left
+untouched (idempotent). If `breakglass-admin` already exists as a
+different account, startup fails loudly with the file unchanged —
+accounts are never merged or dropped to make the rename fit;
+rename/remove one manually.
+
 Replication in simple words: set the four env vars, start the
 program, open the page, press **Login with Molecule**. You sign in
 on Molecule, come back, and the page knows your name and role.
 Viewer can still only look, operator still cannot approve or write
 directly, delete still needs a second Admin/L3 person. If Molecule
 later lowers your role, your open session drops to the lower role
-immediately. The old token login still works as break-glass.
+immediately. The old token login still works as break-glass — if
+that local account was called `admin`, it now signs in as
+`breakglass-admin` with the same token, and Molecule's `admin`
+stays a different person.
 
 M6 verified locally (fake OIDC provider, no real Molecule yet):
-cargo 48/48 (M1 17 + M2 7 + M3 10 + M4 6 + M6 8), M4 E2E 39/39
-unchanged, live HTTP smoke against a fake ES256 IdP (login 302 +
-PKCE, callback session, viewer run 403, Bearer JWT, break-glass,
-logout). Tests cover role mapping incl. l1/l2, expired/wrong-aud/
-wrong-iss/bad-nonce/alg-confusion/tampered tokens, state replay +
-cookie mismatch, downgrade + revoke sync, break-glass with/without
-SSO, partial-config refusal.
+cargo 53/53 (lib 1 + M1 17 + M2 7 + M3 10 + M4 6 + M6 12), M4 E2E
+39/39 unchanged, live HTTP smoke against a fake ES256 IdP (login
+302 + PKCE, callback session, viewer run 403, Bearer JWT,
+break-glass, logout). Tests cover role mapping incl. l1/l2,
+expired/wrong-aud/wrong-iss/bad-nonce/alg-confusion/tampered
+tokens, state replay + cookie mismatch, downgrade + revoke sync,
+break-glass with/without SSO, partial-config refusal, and the
+admin collision migration (persisted with hash/unknown fields
+preserved + idempotent, only `admin`+`admin` renamed, existing
+`breakglass-admin` conflict refused with file untouched,
+read-only users file warns and continues in memory, OIDC `admin`
+vs local `breakglass-admin` as separate accounts incl.
+second-person delete).
 
 M6 NOT verified / gaps: live Molecule issuer (contract assumed:
 discovery + JWKS + `roles` claim in id_token/access token, scope
