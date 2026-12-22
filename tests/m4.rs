@@ -4,7 +4,8 @@ use serde_json::json;
 
 fn cfg(ui: bool) -> ServeConfig {
     let mk = |u: &str, r: &str| User { username: u.into(), role: r.into(),
-        token_sha256: sha256_hex(format!("tok-{u}").as_bytes()) };
+        token_sha256: sha256_hex(format!("tok-{u}").as_bytes()),
+        auth_source: "break-glass".into() };
     ServeConfig { bind: "127.0.0.1:0".into(), ui,
         state_path: "evidence/m3-state.json".into(),
         snapshot_dir: "/tmp/pop-m4-test-snap".into(),
@@ -16,7 +17,9 @@ fn cfg(ui: bool) -> ServeConfig {
         schedule_path: "/tmp/pop-m4-test-schedule.json".into(),
         users: vec![mk("admin-a","admin"), mk("l3-priya","l3"), mk("l2-raj","l2"),
             mk("l1-asha","l1"), mk("op-asha","operator"), mk("view-vic","viewer"),
-            mk("svc-adaptor","adaptor")] }
+            mk("svc-adaptor","adaptor")],
+        oidc: None, oidc_state: std::sync::Arc::new(
+            forgesot_populator::oidc::OidcState::new()) }
 }
 
 #[test]

@@ -13,6 +13,7 @@
 use crate::m2::{now_unix, s, FixtureTickets, Journal};
 use crate::m3::{build_handoff, item_raise_ticket, item_sync_check, load_state,
                 mark_rejected, run_cycle, snooze};
+use crate::oidc::{self, OidcConfig, OidcState};
 use crate::{build_plan, redact, sha256_hex};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -21,7 +22,9 @@ use std::net::TcpListener;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct User { pub username: String, pub role: String, pub token_sha256: String }
+pub struct User { pub username: String, pub role: String, pub token_sha256: String,
+    /// "break-glass" (local users file) | "oidc-session" | "oidc-bearer"
+    pub auth_source: String }
 
 #[derive(Debug, Clone)]
 pub struct ServeConfig {
@@ -31,6 +34,9 @@ pub struct ServeConfig {
     pub observed_path: String, pub intended_path: String, pub mapping_path: String,
     pub schedule_path: String,
     pub users: Vec<User>,
+    /// M6 SSO: None = break-glass token login only.
+    pub oidc: Option<OidcConfig>,
+    pub oidc_state: std::sync::Arc<OidcState>,
 }
 
 pub fn load_users(path: &str) -> Result<Vec<User>, String> {
@@ -45,7 +51,8 @@ pub fn load_users(path: &str) -> Result<Vec<User>, String> {
             || !matches!(role.as_str(), "admin"|"l3"|"l2"|"l1"|"operator"|"viewer"|"adaptor") {
             return Err(format!("bad user entry {username}/{role} (role or token_sha256)"));
         }
-        out.push(User { username, role, token_sha256: hash.to_lowercase() });
+        out.push(User { username, role, token_sha256: hash.to_lowercase(),
+            auth_source: "break-glass".into() });
     }
     if out.is_empty() { return Err("users file empty; refusing unauthenticated serve".into()); }
     Ok(out)
@@ -64,11 +71,37 @@ pub fn permitted(role: &str, action: &str) -> bool {
     }
 }
 
-fn authenticate(cfg: &ServeConfig, auth_header: &str) -> Option<User> {
-    let token = auth_header.strip_prefix("Bearer ")?.trim();
-    if token.is_empty() { return None; }
-    let hash = sha256_hex(token.as_bytes());
-    cfg.users.iter().find(|u| u.token_sha256 == hash).cloned()
+/// Auth order: break-glass local token, OIDC Bearer JWT, OIDC session
+/// cookie. Role matrix + approve gates are identical for every source;
+/// viewer stays read-only and Admin/L3 gates are unchanged.
+fn authenticate(cfg: &ServeConfig, headers: &[(String, String)]) -> Option<User> {
+    let auth_header = headers.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        .map(|(_, v)| v.as_str()).unwrap_or("");
+    if let Some(token) = auth_header.strip_prefix("Bearer ").map(|x| x.trim()) {
+        if !token.is_empty() {
+            let hash = sha256_hex(token.as_bytes());
+            if let Some(u) = cfg.users.iter().find(|u| u.token_sha256 == hash) {
+                return Some(u.clone());
+            }
+            if let Some(oidc_cfg) = &cfg.oidc {
+                if token.matches('.').count() == 2 {
+                    if let Ok(claims) = oidc::verify_jwt(&cfg.oidc_state, oidc_cfg, token, None) {
+                        if let Some(shadow) = cfg.oidc_state.sync_shadow(&claims) {
+                            return Some(User { username: shadow.username, role: shadow.role,
+                                token_sha256: String::new(), auth_source: "oidc-bearer".into() });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let session = oidc::cookie_value(headers, oidc::SESSION_COOKIE);
+    if let Some(shadow) = cfg.oidc_state.session_user(&session) {
+        return Some(User { username: shadow.username, role: shadow.role,
+            token_sha256: String::new(), auth_source: "oidc-session".into() });
+    }
+    None
 }
 
 fn read_json(path: &str) -> Result<Value, String> {
@@ -204,6 +237,13 @@ fn status_doc(cfg: &ServeConfig, user: &User) -> Value {
                 "enabled-diff-conflict-only" } else { "disabled" },
                 "note": "read/plan only, never apply/baseline/ticket/run"},
         },
+        "sso": match &cfg.oidc {
+            Some(o) => json!({"configured": true, "provider": "molecule-oidc",
+                "issuer": o.issuer, "client_id": o.client_id,
+                "login": "/auth/oidc/login", "break_glass_token_login": true}),
+            None => json!({"configured": false,
+                "note": "SSO not configured (MOLECULE_OIDC_* unset); break-glass token login only"}),
+        },
         "rules": ["Run manual only", "Diff/Conflicts scheduled read/plan only",
             "tickets never auto-raised", "direction human per item",
             "adaptor never pushes device", "direct Admin+L3, delete second-person"],
@@ -237,6 +277,10 @@ pub fn openapi_doc() -> Value {
         ("post", "/api/baseline/plan", "baseline plan, enumerated serials cap 20"),
         ("post", "/api/direct-write", "Admin+L3 only, reason required; SoT write not configured in M4 lab"),
         ("post", "/api/direct-delete", "Admin+L3 + second-person confirmer; SoT write not configured in M4 lab"),
+        ("get", "/auth/oidc/login", "M6 SSO: redirect to Molecule OIDC (state/nonce/PKCE S256)"),
+        ("get", "/auth/oidc/callback", "M6 SSO: code exchange, id_token JWKS verify, session cookie"),
+        ("get", "/auth/oidc/logout", "M6 SSO: clear session, redirect to provider end-session if advertised"),
+        ("post", "/auth/logout", "clear local session cookie (break-glass token cleared client-side)"),
     ];
     let mut paths = serde_json::Map::new();
     for (method, path, summary) in routes {
@@ -247,16 +291,25 @@ pub fn openapi_doc() -> Value {
                     "403": {"description": "role not permitted (server-side)"}}});
     }
     json!({"openapi": "3.0.3",
-        "info": {"title": "ForgeSoT Populator Adaptor API", "version": "0.4.0",
-            "description": "M4 GUI+operations. Bearer token auth, server-side RBAC. \
-                Fixture adapters labelled; no auto ticket/apply/push."},
+        "info": {"title": "ForgeSoT Populator Adaptor API", "version": "0.6.0",
+            "description": "M4 GUI+operations + M6 Molecule OIDC SSO relying party. \
+                Break-glass Bearer token, OIDC Bearer JWT, or OIDC session cookie; \
+                server-side RBAC identical for all. Fixture adapters labelled; \
+                no auto ticket/apply/push."},
         "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
         "security": [{"bearer": []}], "paths": paths})
 }
 
-struct Resp { status: u16, ctype: &'static str, body: String }
+pub struct Resp { pub status: u16, pub ctype: &'static str, pub body: String,
+    pub headers: Vec<(String, String)> }
 fn jresp(status: u16, v: Value) -> Resp {
-    Resp { status, ctype: "application/json", body: serde_json::to_string(&v).unwrap() }
+    Resp { status, ctype: "application/json", body: serde_json::to_string(&v).unwrap(),
+        headers: vec![] }
+}
+fn redirect(location: String, cookies: Vec<String>) -> Resp {
+    let mut headers = vec![("Location".to_string(), location)];
+    headers.extend(cookies.into_iter().map(|c| ("Set-Cookie".to_string(), c)));
+    Resp { status: 302, ctype: "text/plain", body: String::new(), headers }
 }
 fn err(status: u16, msg: impl Into<String>) -> Resp {
     jresp(status, json!({"error": redact(&msg.into())}))
@@ -268,7 +321,14 @@ fn need(user: &User, action: &str) -> Result<(), Resp> {
 }
 
 pub fn route(cfg: &ServeConfig, method: &str, path: &str, auth: &str, body: &Value) -> Resp {
+    let headers = vec![("authorization".to_string(), auth.to_string())];
+    route_req(cfg, method, path, &headers, body)
+}
+
+pub fn route_req(cfg: &ServeConfig, method: &str, path: &str,
+                 headers: &[(String, String)], body: &Value) -> Resp {
     let path_only = path.split('?').next().unwrap_or(path);
+    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
     if method == "GET" && path_only == "/api/health" {
         return jresp(200, json!({"status": "ok", "service": "forgesot-populator",
             "milestone": "M4", "ui": cfg.ui}));
@@ -278,10 +338,53 @@ pub fn route(cfg: &ServeConfig, method: &str, path: &str, auth: &str, body: &Val
     }
     if method == "GET" && (path_only == "/" || path_only == "/index.html") {
         if !cfg.ui { return err(404, "GUI disabled (--no-ui); API only"); }
-        return Resp { status: 200, ctype: "text/html; charset=utf-8", body: GUI_HTML.into() };
+        return Resp { status: 200, ctype: "text/html; charset=utf-8",
+            body: GUI_HTML.into(), headers: vec![] };
     }
-    let user = match authenticate(cfg, auth) {
-        Some(u) => u, None => return err(401, "unauthenticated: Bearer token required"),
+    // M6 SSO routes (public entry points; callback verifies everything).
+    if method == "GET" && path_only == "/auth/oidc/login" {
+        let Some(oidc_cfg) = &cfg.oidc else {
+            return err(503, "SSO not configured (MOLECULE_OIDC_* unset); \
+                break-glass token login remains available");
+        };
+        return match oidc::begin_login(&cfg.oidc_state, oidc_cfg) {
+            Ok(r) => redirect(r.location, vec![oidc::state_cookie_header(&r.state)]),
+            Err(e) => err(502, e),
+        };
+    }
+    if method == "GET" && path_only == "/auth/oidc/callback" {
+        let Some(oidc_cfg) = &cfg.oidc else {
+            return err(503, "SSO not configured; break-glass token login remains available");
+        };
+        let state_cookie = oidc::cookie_value(headers, oidc::STATE_COOKIE);
+        return match oidc::handle_callback(&cfg.oidc_state, oidc_cfg, query, &state_cookie) {
+            Ok(ok) => redirect("/".into(), vec![
+                oidc::session_cookie_header(&ok.session_token),
+                oidc::clear_cookie_header(oidc::STATE_COOKIE, "/auth")]),
+            Err(e) => err(401, e),
+        };
+    }
+    if (method == "POST" && path_only == "/auth/logout")
+        || (method == "GET" && path_only == "/auth/oidc/logout") {
+        let session = oidc::cookie_value(headers, oidc::SESSION_COOKIE);
+        cfg.oidc_state.end_session(&session);
+        let clear = vec![oidc::clear_cookie_header(oidc::SESSION_COOKIE, "/")];
+        if method == "GET" {
+            if let Some(oidc_cfg) = &cfg.oidc {
+                if let Some(url) = oidc::end_session_url(&cfg.oidc_state, oidc_cfg) {
+                    return redirect(url, clear);
+                }
+            }
+            return redirect("/".into(), clear);
+        }
+        let mut resp = jresp(200, json!({"logged_out": true,
+            "note": "session cleared server-side; break-glass token is client-held, discard it"}));
+        resp.headers = clear.into_iter().map(|c| ("Set-Cookie".to_string(), c)).collect();
+        return resp;
+    }
+    let user = match authenticate(cfg, headers) {
+        Some(u) => u, None => return err(401,
+            "unauthenticated: break-glass Bearer token, OIDC Bearer JWT, or SSO session required"),
     };
     let state = load_state(&cfg.state_path);
     let items = items_vec(&state);
@@ -291,7 +394,7 @@ pub fn route(cfg: &ServeConfig, method: &str, path: &str, auth: &str, body: &Val
                 "snooze","handoff","baseline","decide","direct-write","direct-delete"]
                 .into_iter().filter(|a| permitted(&user.role, a)).collect();
             jresp(200, json!({"username": user.username, "role": user.role,
-                "permissions": perms}))
+                "auth_source": user.auth_source, "permissions": perms}))
         }
         ("GET", "/api/status") => jresp(200, status_doc(cfg, &user)),
         ("GET", "/api/items") => jresp(200, json!({"items": items,
@@ -505,7 +608,9 @@ pub fn route(cfg: &ServeConfig, method: &str, path: &str, auth: &str, body: &Val
                     requester cannot confirm own delete");
             }
             let confirmer_ok = cfg.users.iter().any(|u| u.username == confirmer
-                && permitted(&u.role, "direct-delete"));
+                    && permitted(&u.role, "direct-delete"))
+                || cfg.oidc_state.shadow_by_username(&confirmer)
+                    .map(|u| permitted(&u.role, "direct-delete")).unwrap_or(false);
             if !confirmer_ok {
                 return err(403, "direct delete refused: confirmer must be a known Admin/L3 user");
             }
@@ -522,8 +627,11 @@ pub fn route(cfg: &ServeConfig, method: &str, path: &str, auth: &str, body: &Val
 pub fn serve(cfg: ServeConfig) -> Result<(), String> {
     let listener = TcpListener::bind(&cfg.bind)
         .map_err(|e| format!("bind {}: {e}", cfg.bind))?;
-    println!("forgesot-populator M4 serving on http://{} (ui={}, api=/api, openapi=/api/openapi.json)",
-        cfg.bind, cfg.ui);
+    println!("forgesot-populator serving on http://{} (ui={}, api=/api, openapi=/api/openapi.json, sso={})",
+        cfg.bind, cfg.ui,
+        cfg.oidc.as_ref().map(|o| format!("molecule-oidc issuer={} client_id={}",
+            o.issuer, o.client_id))
+            .unwrap_or_else(|| "not configured (break-glass only)".into()));
     let cfg = Arc::new(cfg);
     for stream in listener.incoming() {
         let cfg = Arc::clone(&cfg);
@@ -559,19 +667,24 @@ pub fn serve(cfg: ServeConfig) -> Result<(), String> {
                     let mut first = head.split_whitespace();
                     let method = first.next().unwrap_or("GET").to_string();
                     let path = first.next().unwrap_or("/").to_string();
-                    let auth = head.lines()
-                        .find(|l| l.to_lowercase().starts_with("authorization:"))
-                        .map(|l| l.splitn(2, ':').nth(1).unwrap_or("").trim().to_string())
-                        .unwrap_or_default();
+                    let headers: Vec<(String, String)> = head.lines().skip(1)
+                        .filter_map(|l| l.split_once(':')
+                            .map(|(k, v)| (k.trim().to_ascii_lowercase(),
+                                           v.trim().to_string())))
+                        .collect();
                     let body: Value = serde_json::from_str(body_text).unwrap_or(json!({}));
-                    let resp = route(&cfg, &method, &path, &auth, &body);
+                    let resp = route_req(&cfg, &method, &path, &headers, &body);
                     let reason = match resp.status { 200=>"OK",201=>"Created",
-                        400=>"Bad Request",401=>"Unauthorized",403=>"Forbidden",
-                        404=>"Not Found",409=>"Conflict",500=>"Internal Server Error",
+                        302=>"Found",400=>"Bad Request",401=>"Unauthorized",
+                        403=>"Forbidden",404=>"Not Found",409=>"Conflict",
+                        500=>"Internal Server Error",502=>"Bad Gateway",
                         503=>"Service Unavailable", _=>"OK" };
-                    let out = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\n\
-                        Content-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        resp.status, reason, resp.ctype, resp.body.len(), resp.body);
+                    let mut out = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\n\
+                        Content-Length: {}\r\nConnection: close\r\n",
+                        resp.status, reason, resp.ctype, resp.body.len());
+                    for (k, v) in &resp.headers { out += &format!("{k}: {v}\r\n"); }
+                    out += "\r\n";
+                    out += &resp.body;
                     let _ = sock.write_all(out.as_bytes());
                 });
             }
@@ -599,14 +712,17 @@ input,select{background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-ra
 <header><h1>ForgeSoT Populator</h1><span class="badge">M4 GUI + operations</span>
 <span class="badge warn">LAB — fixture adapters, NOT live molecule-new / ITSM / ForgeSoT write</span>
 <span id="who" class="badge">not signed in</span>
-<input id="token" type="password" placeholder="Bearer token" size="26">
-<button onclick="login()">Sign in</button></header>
+<input id="token" type="password" placeholder="Break-glass token" size="26">
+<button onclick="login()">Sign in</button>
+<a href="/auth/oidc/login"><button type="button">Login with Molecule</button></a>
+<button class="ghost" onclick="logout()">Logout</button></header>
 <nav id="tabs"></nav><main id="main"></main>
 <script>
 const SCREENS=["Dashboard","Manual Run","Schedule","Diff","Conflicts & Tickets","Apply Queues","Baseline","Cables","Journal / Audit","Governance"];
 let cur="Dashboard";
 const tok=()=>sessionStorage.getItem("pop_token")||"";
-async function api(m,p,b){const r=await fetch(p,{method:m,headers:{"Authorization":"Bearer "+tok(),"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined});
+async function api(m,p,b){const h={"Content-Type":"application/json"};if(tok())h["Authorization"]="Bearer "+tok();
+ const r=await fetch(p,{method:m,headers:h,body:b?JSON.stringify(b):undefined});
  const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(r.status+" "+(d.error||"")); return d;}
 const esc=x=>String(x??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function table(rows,cols){if(!rows.length)return "<p>None.</p>";return "<table><tr>"+cols.map(c=>"<th>"+c+"</th>").join("")+"</tr>"+
@@ -614,6 +730,8 @@ function table(rows,cols){if(!rows.length)return "<p>None.</p>";return "<table><
 function show(name){cur=name;document.querySelectorAll("#tabs button").forEach(b=>b.className=b.textContent===name?"":"ghost");render();}
 document.getElementById("tabs").innerHTML=SCREENS.map(s=>`<button class="ghost" onclick="show('${s}')">${s}</button>`).join("");
 async function login(){sessionStorage.setItem("pop_token",document.getElementById("token").value.trim());render();}
+async function logout(){sessionStorage.removeItem("pop_token");
+ try{await fetch("/auth/logout",{method:"POST"});}catch(e){} render();}
 async function act(fn){try{const d=await fn();alert(JSON.stringify(d,null,1).slice(0,1200));render();}
  catch(e){alert("Refused / error: "+e.message);}}
 async function render(){const m=document.getElementById("main");
@@ -667,7 +785,7 @@ async function render(){const m=document.getElementById("main");
    <div class="card">Rejected-locked<div class="big">${g.rejected_locked}</div>voided ${g.approval_voided} · flap ${g.flap_escalated}</div></div>
    <div class="card"><pre>${esc(JSON.stringify(g,null,1))}</pre></div>`;}
  }catch(e){m.innerHTML=`<div class="card"><h3>Sign in required</h3><p>${esc(e.message)}</p>
-  <p>Paste your Bearer token above. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}
+  <p>Use <b>Login with Molecule</b> (SSO) above, or paste a break-glass token. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}
 function raiseT(key){const id=prompt("Ticket ID (explicit human raise; ITSM approval is step 2):","CHG-");
  if(id&&confirm("Approve & Raise Ticket "+id+" for:\n"+key))act(()=>api("POST","/api/items/raise-ticket",{key,ticket_id:id,confirm:true}));}
 function snoozeI(key){const r=prompt("Snooze reason (audited; security items refused):");

@@ -1,6 +1,7 @@
 use forgesot_populator::m2::*;
 use forgesot_populator::m3::*;
 use forgesot_populator::m4::{load_users, serve, ServeConfig};
+use forgesot_populator::oidc::{OidcConfig, OidcState};
 use forgesot_populator::{build_plan, human_report, semantics_matrix};
 use serde_json::json;
 use std::process::ExitCode;
@@ -233,11 +234,18 @@ fn run(args: &[String]) -> Result<String, String> {
                 mapping_path: arg(args, "--mapping").unwrap_or_else(|| "fixtures/mapping.json".into()),
                 schedule_path: arg(args, "--schedule-file").unwrap_or_else(|| "evidence/m4-schedule.json".into()),
                 users: load_users(&req(args, "--users")?)?,
+                // M6 SSO: MOLECULE_OIDC_* env; partial config fails closed.
+                oidc: match OidcConfig::from_env() {
+                    Some(Ok(c)) => Some(c),
+                    Some(Err(e)) => return Err(e),
+                    None => None,
+                },
+                oidc_state: std::sync::Arc::new(OidcState::new()),
             };
             serve(cfg)?;
             Ok(String::new())
         }
-        _ => Err("forgesot-populator (M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops)\nusage:\n  \
+        _ => Err("forgesot-populator (M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops + M6 OIDC SSO)\nusage:\n  \
             plan --observed F --intended F --mapping F [--out F] [--report F]\n  \
             semantics\n  \
             raise-ticket --observed F --mapping F --sot-url URL [--token-env E] \

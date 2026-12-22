@@ -1,15 +1,16 @@
 [package]
 name = "forgesot-populator"
-version = "0.4.0"
+version = "0.6.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "ForgeSoT Populator Adaptor - M1 plan-only + M2 lab sync + M3 scheduled diff/ForgeCTM handoff + M4 GUI/operations"
+description = "ForgeSoT Populator Adaptor - M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops + M6 Molecule OIDC SSO relying party"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 hex = "0.4"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 
 [profile.release]
 opt-level = 2

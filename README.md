@@ -1,4 +1,4 @@
-# ForgeSoT Populator Adaptor — M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops
+# ForgeSoT Populator Adaptor — M1 plan + M2 lab sync + M3 schedule/handoff + M4 GUI/ops + M6 SSO
 
 Standalone adaptor that will populate ForgeSoT from molecule-new collected
 data under strict governance (plan v3.1: Muse + Sonnet + Qwen4-Max + ChatGPT
@@ -265,3 +265,77 @@ ForgeSoT server-side capability verification (still the main prod
 gap), GUI-driven SoT sync/direct write (not configured, 503), ForgeCTM
 delivery from GUI, TLS, SSO/OIDC, true packet capture. No prod, no
 device write, no GitHub push/deploy without owner say-so.
+
+## M6 SSO — Molecule OIDC relying party
+
+Molecule is the identity provider (OIDC, ES256); this adaptor is a
+relying party only. GUI gets **Login with Molecule**; the local
+break-glass token login (M4 users file) is preserved unchanged and
+works with or without SSO configured.
+
+Contract (env only, secret by reference, never logged/committed):
+
+```bash
+export MOLECULE_OIDC_ISSUER=http://<molecule-host>:<port>
+export MOLECULE_OIDC_CLIENT_ID=forgesot-populator   # default if unset
+export MOLECULE_OIDC_CLIENT_SECRET=<from vault>
+export MOLECULE_OIDC_REDIRECT_URI=http://<populator-host>:8642/auth/oidc/callback
+cargo run -- serve --bind 0.0.0.0:8642 --users /tmp/pop-users.json
+```
+
+Partial config (some but not all required vars) refuses to start —
+SSO never silently disables itself. No vars = break-glass only, and
+`/auth/oidc/login` answers 503 saying so.
+
+Flow: `GET /auth/oidc/login` redirects to the provider
+authorization endpoint (discovery document) with `state`, `nonce`,
+and PKCE S256; state is also bound to an HttpOnly cookie.
+`GET /auth/oidc/callback` checks state (single-use) + cookie,
+exchanges the code at the token endpoint with the PKCE verifier,
+and verifies the id_token against the provider JWKS: ES256 only,
+`kid` lookup with one forced JWKS refresh on unknown kid (key
+rotation), `iss` exact, `aud`/`azp` = client id, `exp`/`nbf`/`iat`
+with 60s clock skew, `nonce` match, `sub` required. Success creates
+a server-side session (random token, only its SHA-256 stored,
+HttpOnly SameSite=Lax cookie, 8h). `POST /auth/logout` /
+`GET /auth/oidc/logout` clear the session server-side and redirect
+to the provider end-session endpoint when advertised.
+
+Roles: the `roles` claim (array; `role` string and `groups` also
+read; `forgesot-populator:<role>` prefix accepted) maps onto the
+FINAL M4 matrix — admin/l3 direct (delete second-person; confirmer
+may be a shadow SSO user), l2/l1/operator approval-only, viewer
+read-only. Highest recognized role wins; `adaptor` is never granted
+via OIDC; no recognized role = no access. Shadow users are created
+on first login/Bearer use keyed by `sub`, and every later
+login/Bearer syncs the role — a downgrade (or role removal)
+immediately applies to live sessions. API clients may send the OIDC
+token as `Authorization: Bearer <JWT>`; it is verified the same way
+(no nonce) and the same RBAC/approve gates apply. `/api/me` reports
+`auth_source`: `break-glass` | `oidc-session` | `oidc-bearer`;
+`/api/status` reports the `sso` block.
+
+Replication in simple words: set the four env vars, start the
+program, open the page, press **Login with Molecule**. You sign in
+on Molecule, come back, and the page knows your name and role.
+Viewer can still only look, operator still cannot approve or write
+directly, delete still needs a second Admin/L3 person. If Molecule
+later lowers your role, your open session drops to the lower role
+immediately. The old token login still works as break-glass.
+
+M6 verified locally (fake OIDC provider, no real Molecule yet):
+cargo 48/48 (M1 17 + M2 7 + M3 10 + M4 6 + M6 8), M4 E2E 39/39
+unchanged, live HTTP smoke against a fake ES256 IdP (login 302 +
+PKCE, callback session, viewer run 403, Bearer JWT, break-glass,
+logout). Tests cover role mapping incl. l1/l2, expired/wrong-aud/
+wrong-iss/bad-nonce/alg-confusion/tampered tokens, state replay +
+cookie mismatch, downgrade + revoke sync, break-glass with/without
+SSO, partial-config refusal.
+
+M6 NOT verified / gaps: live Molecule issuer (contract assumed:
+discovery + JWKS + `roles` claim in id_token/access token, scope
+`openid profile`, no userinfo call), https issuer (no TLS client in
+this binary yet — http lab/LAN only, same TLS gap as M2/M3; https
+config is refused loudly, not silently downgraded), refresh tokens
+(session is fixed 8h), RP-initiated logout `id_token_hint`. No
+commit/push/deploy in M6 build; no prod, no device write.
