@@ -1,6 +1,6 @@
 use forgesot_populator::m2::*;
 use forgesot_populator::m3::*;
-use forgesot_populator::m4::{load_users, serve, ServeConfig};
+use forgesot_populator::m4::{load_users, serve, user_for_token, ServeConfig};
 use forgesot_populator::oidc::{OidcConfig, OidcState};
 use forgesot_populator::{build_plan, human_report, semantics_matrix};
 use serde_json::json;
@@ -18,6 +18,63 @@ fn read_json(path: &str) -> Result<serde_json::Value, String> {
 }
 fn serials(args: &[String]) -> Option<Vec<String>> {
     arg(args, "--serials").map(|x| x.split(',').map(|s| s.trim().to_string()).collect())
+}
+/// Direct-delete party token: env or stdin ONLY, never argv (argv is
+/// world-readable via ps / shell history). `--<who>-token-env NAME`
+/// names the env var (default POPULATOR_<WHO>_TOKEN);
+/// `--<who>-token-stdin` reads one line from stdin (requester line
+/// first when both parties use stdin).
+fn party_token(args: &[String], who: &str,
+               stdin_lines: &mut Option<std::vec::IntoIter<String>>)
+    -> Result<String, String> {
+    if arg(args, &format!("--{who}-token")).is_some() {
+        return Err(format!(
+            "direct delete refused: --{who}-token on argv is banned; pass the \
+             {who} token via env (POPULATOR_{}_TOKEN / --{who}-token-env NAME) \
+             or --{who}-token-stdin", who.to_uppercase()));
+    }
+    if args.iter().any(|a| a == &format!("--{who}-token-stdin")) {
+        if stdin_lines.is_none() {
+            use std::io::Read;
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)
+                .map_err(|e| format!("read {who} token from stdin: {e}"))?;
+            *stdin_lines = Some(text.lines().map(|l| l.trim().to_string())
+                .collect::<Vec<_>>().into_iter());
+        }
+        return stdin_lines.as_mut().unwrap().next()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| format!(
+                "direct delete refused: no {who} token line on stdin"));
+    }
+    let env_name = arg(args, &format!("--{who}-token-env"))
+        .unwrap_or_else(|| format!("POPULATOR_{}_TOKEN", who.to_uppercase()));
+    std::env::var(&env_name).ok().filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| format!(
+            "direct delete refused: {who} must authenticate — token env \
+             {env_name} not set (or use --{who}-token-stdin); a name-only \
+             {who} is rejected"))
+}
+
+/// Authenticate one direct-delete party against the break-glass users
+/// file: the token must hash-match a user AND that user must be the
+/// claimed name. Role/distinctness are enforced by verify_direct_delete.
+fn direct_delete_party(args: &[String], users: &[forgesot_populator::m4::User],
+                       who: &str,
+                       stdin_lines: &mut Option<std::vec::IntoIter<String>>)
+    -> Result<DirectDeleteParty, String> {
+    let claimed = req(args, &format!("--{who}"))?;
+    let token = party_token(args, who, stdin_lines)?;
+    let user = user_for_token(users, &token).ok_or_else(|| format!(
+        "direct delete refused: {who} token does not authenticate any user \
+         in the --users file"))?;
+    if user.username != claimed {
+        return Err(format!(
+            "direct delete refused: {who} token belongs to '{}', not the \
+             claimed --{who} '{claimed}'", user.username));
+    }
+    Ok(DirectDeleteParty::authenticated(&user.username, &user.role,
+                                        &user.auth_source))
 }
 fn client(args: &[String]) -> Result<SotClient, String> {
     let env_name = arg(args, "--token-env").unwrap_or_else(|| "POPULATOR_SOT_TOKEN".into());
@@ -115,11 +172,26 @@ fn run(args: &[String]) -> Result<String, String> {
                 report.created, report.noop, report.conflicts, report.per_device))
         }
         Some("direct-delete") => {
+            // Both parties authenticate against the break-glass users
+            // file with tokens from env/stdin (never argv) BEFORE any
+            // SoT call: a name-only requester/confirmer deletes nothing.
+            let users = load_users(&req(args, "--users").map_err(|_| {
+                "direct delete refused: --users users.json required so the \
+                 requester and confirmer can authenticate (name-only \
+                 identities are rejected)".to_string()
+            })?)?;
+            let mut stdin_lines = None;
+            let requester = direct_delete_party(args, &users, "requester",
+                                                &mut stdin_lines)?;
+            let confirmer = direct_delete_party(args, &users, "confirmer",
+                                                &mut stdin_lines)?;
             let c = client(args)?;
             let out = direct_delete(&c, &req(args, "--entity")?, &req(args, "--id")?,
-                &req(args, "--requester")?, &req(args, "--confirmer")?,
+                &requester, &confirmer,
                 &req(args, "--reason")?, &req(args, "--journal")?)?;
-            Ok(format!("deleted: {}\n", out))
+            Ok(format!("deleted: {} (requester {} [{}], confirmer {} [{}], journalled)\n",
+                out, requester.username, requester.role,
+                confirmer.username, confirmer.role))
         }
         Some("restore") => {
             let c = client(args)?;
@@ -253,7 +325,7 @@ fn run(args: &[String]) -> Result<String, String> {
             ticket-decide --ticket-file F --ticket-id ID --approver USER --state approved [--journal F]\n  \
             sync --observed F --mapping F --sot-url URL [--token-env E] \
             --ticket-file F --ticket-id ID --raiser USER --apply-user USER --journal F [--serials a,b]\n  \
-            direct-delete --sot-url URL --entity devices --id ID --requester U --confirmer U --reason R --journal F\n  \
+            direct-delete --sot-url URL --entity devices --id ID --users users.json --requester U --confirmer U --reason R --journal F (requester+confirmer tokens via POPULATOR_REQUESTER_TOKEN/POPULATOR_CONFIRMER_TOKEN env or --requester-token-stdin/--confirmer-token-stdin, never argv; both authenticated distinct Admin/L3)\n  \
             restore --sot-url URL --journal F --seq N\n  \
             journal-verify --journal F\n  serve [--no-ui] [--bind 127.0.0.1:8642] --users users.json [--state F] [--ticket-file F] [--journal F]".into()),
     }

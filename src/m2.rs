@@ -299,11 +299,60 @@ pub fn verify_capability(ticket: &Ticket, req: &GateRequest) -> Result<Vec<Strin
     Ok(cleared)
 }
 
-/// Direct delete: second person final. Requester != confirmer, reason required.
-pub fn verify_direct_delete(requester: &str, confirmer: &str, reason: &str) -> Result<(), String> {
-    if requester.is_empty() { return Err("direct delete denied: requester identity required".into()); }
-    if confirmer.is_empty() { return Err("direct delete denied: second-person confirmer required".into()); }
-    if confirmer == requester { return Err("direct delete denied: requester cannot confirm own delete".into()); }
+/// An identity that has actually been authenticated by the caller
+/// (break-glass token hash matched against the users file, or a verified
+/// OIDC session/Bearer JWT) — never a bare name typed into a request.
+/// `auth_source` records how it was verified; anything else (including
+/// "name-only") is rejected by `verify_direct_delete`, so a confirmer
+/// name string alone can never authorize a delete.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectDeleteParty {
+    pub username: String,
+    pub role: String,
+    /// "break-glass" | "oidc-session" | "oidc-bearer"
+    pub auth_source: String,
+}
+impl DirectDeleteParty {
+    pub fn authenticated(username: &str, role: &str, auth_source: &str) -> Self {
+        Self { username: username.into(), role: role.into(),
+               auth_source: auth_source.into() }
+    }
+    fn check(&self, who: &str) -> Result<(), String> {
+        if self.username.trim().is_empty() {
+            return Err(format!("direct delete denied: {who} identity required"));
+        }
+        if !matches!(self.auth_source.as_str(),
+                     "break-glass" | "oidc-session" | "oidc-bearer") {
+            return Err(format!(
+                "direct delete denied: {who} '{}' is not authenticated \
+                 (auth_source '{}'); a name-only {who} is rejected — \
+                 verified credentials/token/session required",
+                self.username, self.auth_source));
+        }
+        if !matches!(self.role.as_str(), "admin" | "l3") {
+            return Err(format!(
+                "direct delete denied: {who} '{}' role {} cannot direct-delete \
+                 (Admin/L3 only; adaptor neither)",
+                self.username, self.role));
+        }
+        Ok(())
+    }
+}
+
+/// Direct delete: second person final. Both parties must be authenticated
+/// Admin/L3 users, confirmer != requester, reason required. A confirmer
+/// supplied as a bare name string does not satisfy this — callers must
+/// verify the confirmer's credentials/token/session server-side first
+/// and pass the resulting identity.
+pub fn verify_direct_delete(requester: &DirectDeleteParty,
+                            confirmer: &DirectDeleteParty,
+                            reason: &str) -> Result<(), String> {
+    requester.check("requester")?;
+    confirmer.check("confirmer")?;
+    if confirmer.username == requester.username {
+        return Err("direct delete denied: requester cannot confirm own delete \
+                    (confirmer must be a distinct authenticated user)".into());
+    }
     if reason.trim().is_empty() { return Err("direct delete denied: reason required".into()); }
     Ok(())
 }
@@ -868,9 +917,12 @@ pub fn run_sync(client: &SotClient, provider: &dyn TicketProvider, ticket_id: &s
     Ok(report)
 }
 
-/// Direct delete with second-person gate + before-image journal (all paths).
-pub fn direct_delete(client: &SotClient, plural: &str, id: &str, requester: &str,
-                     confirmer: &str, reason: &str, journal_path: &str)
+/// Direct delete with authenticated second-person gate + before-image
+/// journal (all paths). Both identities (username, role, auth source)
+/// are recorded in the journal entry.
+pub fn direct_delete(client: &SotClient, plural: &str, id: &str,
+                     requester: &DirectDeleteParty, confirmer: &DirectDeleteParty,
+                     reason: &str, journal_path: &str)
     -> Result<Value, String> {
     verify_direct_delete(requester, confirmer, reason)?;
     let before = client.get_one(plural, id)?
@@ -878,7 +930,11 @@ pub fn direct_delete(client: &SotClient, plural: &str, id: &str, requester: &str
     let mut journal = Journal::open(journal_path)?;
     let result = client.delete(plural, id);
     journal.append("direct-delete", json!({"entity": plural, "object_id": id,
-        "requester": requester, "confirmer": confirmer, "reason": redact(reason),
+        "requester": requester.username, "requester_role": requester.role,
+        "requester_auth_source": requester.auth_source,
+        "confirmer": confirmer.username, "confirmer_role": confirmer.role,
+        "confirmer_auth_source": confirmer.auth_source,
+        "reason": redact(reason),
         "before_image": before, "provenance": "direct, no ticket",
         "result": if result.is_ok() { "deleted" } else { "failed" }}))?;
     result

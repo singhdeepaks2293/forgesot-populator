@@ -187,7 +187,14 @@ One binary, `serve` (GUI + API) or `serve --no-ui` (API only, GUI 404).
 GUI is a pure API client; every route enforces auth/RBAC server-side
 (Bearer token, only SHA-256 hashes in the users file). Roles FINAL:
 Admin/SoT Owner AND L3 Engineer direct write/delete (delete needs a
-second-person Admin/L3 confirmer, requester cannot confirm own delete);
+second-person Admin/L3 confirmer who AUTHENTICATES with their own
+credential — `confirmer_token` break-glass/OIDC JWT,
+`X-Confirmer-Authorization` header, or `confirmer_session` SSO session,
+verified server-side, distinct from the requester; a name-only
+confirmer is rejected, and both identities are journaled. CLI
+direct-delete likewise requires `--users` plus requester/confirmer
+tokens via env (`POPULATOR_REQUESTER_TOKEN`/`POPULATOR_CONFIRMER_TOKEN`)
+or stdin, never argv);
 L2/L1/Operator approval-only; Viewer read-only; adaptor service account
 neither direct write nor delete (read only in GUI/API).
 
@@ -305,7 +312,8 @@ to the provider end-session endpoint when advertised.
 Roles: the `roles` claim (array; `role` string and `groups` also
 read; `forgesot-populator:<role>` prefix accepted) maps onto the
 FINAL M4 matrix — admin/l3 direct (delete second-person; confirmer
-may be a shadow SSO user), l2/l1/operator approval-only, viewer
+must authenticate — break-glass token, OIDC JWT, or own SSO session —
+and may be a shadow SSO user), l2/l1/operator approval-only, viewer
 read-only. Highest recognized role wins; `adaptor` is never granted
 via OIDC; no recognized role = no access. Shadow users are created
 on first login/Bearer use keyed by `sub`, and every later
@@ -329,7 +337,8 @@ The same token keeps working; `/api/me` reports
 `breakglass-admin` / `admin` / `break-glass` for it, while the
 Molecule OIDC admin is a separate shadow user reporting
 `admin` / `admin` / `oidc-session` (login) or `oidc-bearer` (API
-JWT), and the two can second-person-confirm each other's deletes.
+JWT), and the two can second-person-confirm each other's deletes by
+presenting their own credential as confirmer (name-only never counts).
 The rename always applies in memory and is persisted back to the
 users file best-effort: on a read-only secret mount the write fails,
 serve warns and continues, and the migration re-applies on every

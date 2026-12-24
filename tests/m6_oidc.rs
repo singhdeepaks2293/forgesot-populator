@@ -131,7 +131,11 @@ fn cfg(issuer: Option<&str>) -> ServeConfig {
         state_path: "evidence/m3-state.json".into(),
         snapshot_dir: "/tmp/pop-m6-test-snap".into(),
         ticket_file: "evidence/m3-tickets.json".into(),
-        journal_path: "evidence/journal.jsonl".into(),
+        // temp journal: direct-delete route journals both identities;
+        // tests must not append to the repo evidence journal
+        journal_path: std::env::temp_dir()
+            .join(format!("pop-m6-journal-{}.jsonl", std::process::id()))
+            .to_string_lossy().into_owned(),
         observed_path: "fixtures/m3-observed.json".into(),
         intended_path: "fixtures/m3-intended.json".into(),
         mapping_path: "fixtures/mapping.json".into(),
@@ -522,18 +526,38 @@ fn oidc_admin_and_local_breakglass_admin_are_separate_accounts() {
         "breakglass-admin");
     assert_eq!(c.oidc_state.shadow_by_username("admin").unwrap().role, "admin");
     assert!(c.oidc_state.shadow_by_username("breakglass-admin").is_none());
-    // Second-person delete: the two admins confirm each other (503 =
-    // authorized, SoT write not configured in lab), neither confirms
-    // itself (403) — the collision fix in action.
-    for (headers, confirmer, want) in [
-        (cookie_h(&session), "breakglass-admin", 503),
-        (bearer("tok-local-admin"), "admin", 503),
-        (cookie_h(&session), "admin", 403),
-        (bearer("tok-local-admin"), "breakglass-admin", 403),
+    // Second-person delete: the two admins confirm each other WITH
+    // CREDENTIALS (503 = authorized, SoT write not configured in lab),
+    // neither confirms itself (403), and a name-only confirmer is
+    // rejected (403) — the collision fix + authenticated confirmer.
+    for (headers, body, want) in [
+        // OIDC admin actor, break-glass confirmer token
+        (cookie_h(&session),
+         json!({"confirmer": "breakglass-admin",
+                "confirmer_token": "tok-local-admin", "reason": "lab check"}), 503),
+        // break-glass actor, OIDC JWT confirmer token
+        (bearer("tok-local-admin"),
+         json!({"confirmer": "admin", "confirmer_token": jwt,
+                "reason": "lab check"}), 503),
+        // break-glass actor, OIDC session confirmer
+        (bearer("tok-local-admin"),
+         json!({"confirmer": "admin", "confirmer_session": session,
+                "reason": "lab check"}), 503),
+        // self-confirm with own credential
+        (cookie_h(&session),
+         json!({"confirmer": "admin", "confirmer_token": jwt,
+                "reason": "lab check"}), 403),
+        (bearer("tok-local-admin"),
+         json!({"confirmer": "breakglass-admin",
+                "confirmer_token": "tok-local-admin", "reason": "lab check"}), 403),
+        // name-only confirmer: real Admin username, no credential
+        (cookie_h(&session),
+         json!({"confirmer": "breakglass-admin", "reason": "lab check"}), 403),
+        (bearer("tok-local-admin"),
+         json!({"confirmer": "admin", "reason": "lab check"}), 403),
     ] {
-        let r = route_req(&c, "POST", "/api/direct-delete", &headers,
-            &json!({"confirmer": confirmer, "reason": "lab check"}));
-        assert_eq!(r.status, want, "confirmer {confirmer}: {}", r.body);
+        let r = route_req(&c, "POST", "/api/direct-delete", &headers, &body);
+        assert_eq!(r.status, want, "body {body}: {}", r.body);
     }
     let _ = std::fs::remove_file(&path);
 }

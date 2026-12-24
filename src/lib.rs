@@ -349,7 +349,10 @@ pub fn build_plan(observed: &Value, intended: &Value, mapping: &Value) -> Result
         }
     }
 
-    // direct-delete requests: second-person confirm model (owner final)
+    // direct-delete requests: second-person confirm model (owner final).
+    // Plan-only classification (zero-write): names here never authorize
+    // anything — execution requires both parties to authenticate
+    // (m2::verify_direct_delete / m4 route / CLI token check).
     for req in arr(intended, "direct_delete_requests") {
         let (requester, confirmer) = (s(req, "requester"), s(req, "confirmer"));
         let (class, detail) = if confirmer.is_empty() {
@@ -357,7 +360,7 @@ pub fn build_plan(observed: &Value, intended: &Value, mapping: &Value) -> Result
         } else if confirmer == requester {
             ("direct-delete-blocked", "requester cannot confirm own delete".to_string())
         } else {
-            ("direct-delete-allowed", format!("second-person confirmed by {confirmer}; before-image journaled, restore available"))
+            ("direct-delete-allowed", format!("plan only: second person {confirmer} named; execution still requires authenticated distinct Admin/L3 confirmer, before-image journaled, restore available"))
         };
         ctx.push(class, &s(req, "device_serial"), &s(req, "object"), detail,
             "human-review", true, req.get("before_image").cloned().unwrap_or(json!(null)),

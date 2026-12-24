@@ -82,11 +82,36 @@ fn journal_hash_chain_and_tamper() {
 }
 #[test]
 fn direct_delete_second_person_rules() {
-    assert!(verify_direct_delete("priya", "", "cleanup").is_err());
-    assert!(verify_direct_delete("priya", "priya", "cleanup").is_err());
-    assert!(verify_direct_delete("priya", "raj", "").is_err());
-    assert!(verify_direct_delete("", "raj", "cleanup").is_err());
-    assert!(verify_direct_delete("priya", "raj", "cleanup").is_ok());
+    let party = |u: &str, r: &str, src: &str| DirectDeleteParty::authenticated(u, r, src);
+    let priya = party("priya", "l3", "break-glass");
+    let raj = party("raj", "admin", "oidc-session");
+    // valid distinct authenticated Admin/L3 confirmer passes
+    assert!(verify_direct_delete(&priya, &raj, "cleanup").is_ok());
+    // name-only confirmer (never authenticated) rejected, even though
+    // the name/role look right
+    let name_only = party("raj", "admin", "name-only");
+    let e = verify_direct_delete(&priya, &name_only, "cleanup").unwrap_err();
+    assert!(e.contains("not authenticated") && e.contains("name-only"), "{e}");
+    // name-only requester rejected too
+    assert!(verify_direct_delete(&party("priya", "l3", ""), &raj, "cleanup").is_err());
+    // same person rejected, even via a different auth source
+    let e = verify_direct_delete(&priya, &party("priya", "admin", "oidc-bearer"),
+                                 "cleanup").unwrap_err();
+    assert!(e.contains("cannot confirm own delete"), "{e}");
+    // non-Admin/L3 confirmer rejected (l2, viewer, adaptor neither)
+    for role in ["l2", "l1", "operator", "viewer", "adaptor"] {
+        let e = verify_direct_delete(&priya, &party("raj", role, "break-glass"),
+                                     "cleanup").unwrap_err();
+        assert!(e.contains("Admin/L3 only"), "{role}: {e}");
+    }
+    // non-Admin/L3 requester rejected
+    assert!(verify_direct_delete(&party("priya", "adaptor", "break-glass"),
+                                 &raj, "cleanup").is_err());
+    // empty identity / empty reason rejected
+    assert!(verify_direct_delete(&party("", "l3", "break-glass"), &raj, "cleanup").is_err());
+    assert!(verify_direct_delete(&priya, &party("", "admin", "break-glass"), "cleanup").is_err());
+    assert!(verify_direct_delete(&priya, &raj, "").is_err());
+    assert!(verify_direct_delete(&priya, &raj, "  ").is_err());
 }
 #[test]
 fn http_date_sot_clock_parse() {

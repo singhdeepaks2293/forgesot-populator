@@ -2,7 +2,7 @@
 """M2 lab E2E: local ForgeSoT (temp SQLite, loopback) + ticket-gated
 create-only sync + negative authz + capture. Fixture ticket provider.
 No prod, no device, no live ITSM. Tokens ephemeral, never printed."""
-import json, os, secrets, shutil, signal, subprocess, sys, time, urllib.request, urllib.error
+import hashlib, json, os, secrets, shutil, signal, subprocess, sys, time, urllib.request, urllib.error
 from pathlib import Path
 
 ROOT = Path.home() / "workspace/forgesot-populator"
@@ -182,19 +182,38 @@ def main():
         check("adaptor DELETE device 403 (no delete grant)", s == 403)
         s, _ = papi("PATCH", f"/api/v1/interfaces/{ifs[0]['id']}", {"description": "x"})
         check("adaptor PATCH interface 403 (no change grant)", s == 403)
-        # direct delete second-person + restore (admin token, human path)
+        # direct delete authenticated second-person + restore (admin
+        # SoT token, human path; party tokens env-only, never argv)
+        dd_toks = {"priya-l3": secrets.token_urlsafe(24),
+                   "raj-admin": secrets.token_urlsafe(24)}
+        dd_users = WORK/"dd-users.json"
+        dd_users.write_text(json.dumps({"users": [
+            {"username": "priya-l3", "role": "l3",
+             "token_sha256": hashlib.sha256(dd_toks["priya-l3"].encode()).hexdigest()},
+            {"username": "raj-admin", "role": "admin",
+             "token_sha256": hashlib.sha256(dd_toks["raj-admin"].encode()).hexdigest()}]}))
+        dd_env = {"POPULATOR_SOT_TOKEN": admin,
+                  "POPULATOR_REQUESTER_TOKEN": dd_toks["priya-l3"],
+                  "POPULATOR_CONFIRMER_TOKEN": dd_toks["raj-admin"]}
         grp_id = api(admin, "GET", "/api/v1/vlan-groups?name=pune")[1]["results"][0]["id"]
         vlan21 = api(admin, "POST", "/api/v1/vlans",
                      {"vid": 4000, "name": "lab-delete-me", "group_id": grp_id})[1]
         r = run([str(POP_BIN), "direct-delete", "--sot-url", "http://127.0.0.1:18100", "--entity", "vlans",
-                 "--id", vlan21["id"], "--requester", "priya-l3", "--confirmer", "priya-l3",
+                 "--id", vlan21["id"], "--requester", "priya-l3", "--confirmer", "raj-admin",
                  "--reason", "cleanup", "--journal", journal],
                 {"POPULATOR_SOT_TOKEN": admin}, expect=1)
+        check("direct delete name-only confirmer blocked", "name-only" in r.stderr)
+        r = run([str(POP_BIN), "direct-delete", "--sot-url", "http://127.0.0.1:18100", "--entity", "vlans",
+                 "--id", vlan21["id"], "--users", str(dd_users),
+                 "--requester", "priya-l3", "--confirmer", "priya-l3",
+                 "--reason", "cleanup", "--journal", journal],
+                {**dd_env, "POPULATOR_CONFIRMER_TOKEN": dd_toks["priya-l3"]}, expect=1)
         check("direct delete self-confirm blocked", "cannot confirm own" in r.stderr)
         out = run([str(POP_BIN), "direct-delete", "--sot-url", "http://127.0.0.1:18100", "--entity", "vlans",
-                   "--id", vlan21["id"], "--requester", "priya-l3", "--confirmer", "raj-admin",
+                   "--id", vlan21["id"], "--users", str(dd_users),
+                   "--requester", "priya-l3", "--confirmer", "raj-admin",
                    "--reason", "cleanup lab vlan", "--journal", journal],
-                  {"POPULATOR_SOT_TOKEN": admin}).stdout
+                  dd_env).stdout
         check("direct delete second-person ok", "deleted" in out)
         entries = [json.loads(l) for l in Path(journal).read_text().splitlines() if l.strip()]
         seq = [e["seq"] for e in entries if e["kind"] == "direct-delete"][-1]

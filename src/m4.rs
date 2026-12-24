@@ -10,7 +10,8 @@
 //! labelled fixture/not-configured everywhere; no button bypasses ticket
 //! approval, human direction, or ForgeCTM SoD.
 
-use crate::m2::{now_unix, s, FixtureTickets, Journal};
+use crate::m2::{now_unix, s, verify_direct_delete, DirectDeleteParty,
+                FixtureTickets, Journal};
 use crate::m3::{build_handoff, item_raise_ticket, item_sync_check, load_state,
                 mark_rejected, run_cycle, snooze};
 use crate::oidc::{self, OidcConfig, OidcState};
@@ -194,34 +195,57 @@ pub fn permitted(role: &str, action: &str) -> bool {
 /// admin account is `breakglass-admin` (see load_users migration), so
 /// an OIDC shadow user named `admin` is a different account here, never
 /// merged with the local one.
+/// Break-glass token -> local user (SHA-256 hash match against the users
+/// file). Used for the actor, the direct-delete confirmer, and the CLI
+/// direct-delete parties: identity always comes from a verified token,
+/// never from a name supplied in the request.
+pub fn user_for_token(users: &[User], token: &str) -> Option<User> {
+    if token.trim().is_empty() { return None; }
+    let hash = sha256_hex(token.trim().as_bytes());
+    users.iter().find(|u| u.token_sha256 == hash).cloned()
+}
+
+/// Verify a presented credential server-side: break-glass token, or OIDC
+/// Bearer JWT (verified + shadow-synced, same as actor auth). Returns
+/// the authenticated identity; a bare username never authenticates.
+fn authenticate_token(cfg: &ServeConfig, token: &str) -> Option<User> {
+    let token = token.trim();
+    if token.is_empty() { return None; }
+    if let Some(u) = user_for_token(&cfg.users, token) { return Some(u); }
+    if let Some(oidc_cfg) = &cfg.oidc {
+        if token.matches('.').count() == 2 {
+            if let Ok(claims) = oidc::verify_jwt(&cfg.oidc_state, oidc_cfg, token, None) {
+                if let Some(shadow) = cfg.oidc_state.sync_shadow(&claims) {
+                    return Some(User { username: shadow.username, role: shadow.role,
+                        token_sha256: String::new(), auth_source: "oidc-bearer".into() });
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Verify a presented OIDC session token (the second person's own SSO
+/// session) server-side.
+fn authenticate_session(cfg: &ServeConfig, session: &str) -> Option<User> {
+    // Accept the raw session token or the full `pop_session=...` pair.
+    let session = session.trim();
+    let session = session.strip_prefix(oidc::SESSION_COOKIE)
+        .and_then(|rest| rest.strip_prefix('=')).unwrap_or(session);
+    cfg.oidc_state.session_user(session).map(|shadow| User {
+        username: shadow.username, role: shadow.role,
+        token_sha256: String::new(), auth_source: "oidc-session".into() })
+}
+
 fn authenticate(cfg: &ServeConfig, headers: &[(String, String)]) -> Option<User> {
     let auth_header = headers.iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
         .map(|(_, v)| v.as_str()).unwrap_or("");
     if let Some(token) = auth_header.strip_prefix("Bearer ").map(|x| x.trim()) {
-        if !token.is_empty() {
-            let hash = sha256_hex(token.as_bytes());
-            if let Some(u) = cfg.users.iter().find(|u| u.token_sha256 == hash) {
-                return Some(u.clone());
-            }
-            if let Some(oidc_cfg) = &cfg.oidc {
-                if token.matches('.').count() == 2 {
-                    if let Ok(claims) = oidc::verify_jwt(&cfg.oidc_state, oidc_cfg, token, None) {
-                        if let Some(shadow) = cfg.oidc_state.sync_shadow(&claims) {
-                            return Some(User { username: shadow.username, role: shadow.role,
-                                token_sha256: String::new(), auth_source: "oidc-bearer".into() });
-                        }
-                    }
-                }
-            }
-        }
+        if let Some(u) = authenticate_token(cfg, token) { return Some(u); }
     }
     let session = oidc::cookie_value(headers, oidc::SESSION_COOKIE);
-    if let Some(shadow) = cfg.oidc_state.session_user(&session) {
-        return Some(User { username: shadow.username, role: shadow.role,
-            token_sha256: String::new(), auth_source: "oidc-session".into() });
-    }
-    None
+    authenticate_session(cfg, &session)
 }
 
 fn read_json(path: &str) -> Result<Value, String> {
@@ -286,7 +310,11 @@ pub fn governance(state: &Value, journal: &[Value], tickets: &[Value]) -> Value 
     let items = items_vec(state);
     let audit = state.get("audit").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let count_audit = |kind: &str| audit.iter().filter(|a| s(a, "kind") == kind).count();
-    let direct = journal.iter().filter(|j| s(j, "kind").starts_with("direct-")).count()
+    // Authorized-but-not-performed direct deletes (SoT write not
+    // configured in lab) are journaled for audit but are not resolutions
+    // via the direct path, so they do not count as governance erosion.
+    let direct = journal.iter().filter(|j| s(j, "kind").starts_with("direct-")
+            && s(j, "result") != "not-performed-sot-not-configured").count()
         + items.iter().filter(|i| s(i, "state") == "flagged-direct-write").count();
     let approved = tickets.iter().filter(|t| s(t, "state") == "approved").count();
     let denom = direct + approved;
@@ -396,7 +424,7 @@ pub fn openapi_doc() -> Value {
         ("post", "/api/ctm-handoff", "human-confirmed ForgeCTM handoff payload, never auto-queued"),
         ("post", "/api/baseline/plan", "baseline plan, enumerated serials cap 20"),
         ("post", "/api/direct-write", "Admin+L3 only, reason required; SoT write not configured in M4 lab"),
-        ("post", "/api/direct-delete", "Admin+L3 + second-person confirmer; SoT write not configured in M4 lab"),
+        ("post", "/api/direct-delete", "Admin+L3 + authenticated distinct Admin/L3 confirmer (confirmer_token break-glass/OIDC JWT, X-Confirmer-Authorization header, or confirmer_session; name-only confirmer rejected); SoT write not configured in M4 lab"),
         ("get", "/auth/oidc/login", "M6 SSO: redirect to Molecule OIDC (state/nonce/PKCE S256)"),
         ("get", "/auth/oidc/callback", "M6 SSO: code exchange, id_token JWKS verify, session cookie"),
         ("get", "/auth/oidc/logout", "M6 SSO: clear session, redirect to provider end-session if advertised"),
@@ -722,23 +750,70 @@ pub fn route_req(cfg: &ServeConfig, method: &str, path: &str,
         }
         ("POST", "/api/direct-delete") => {
             if let Err(r) = need(&user, "direct-delete") { return r; }
-            let confirmer = s(body, "confirmer");
-            if confirmer.is_empty() || confirmer == user.username {
-                return err(403, "direct delete refused: second-person confirmer required, \
-                    requester cannot confirm own delete");
+            // Second person must AUTHENTICATE, not just be named: the
+            // confirmer presents their own credential — break-glass
+            // token or OIDC JWT in `confirmer_token` (or the
+            // X-Confirmer-Authorization: Bearer header), or their own
+            // SSO session in `confirmer_session` — verified server-side
+            // exactly like actor auth. A name-only `confirmer` string
+            // (even a real Admin/L3 username) is rejected.
+            let header_token = headers.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("x-confirmer-authorization"))
+                .map(|(_, v)| v.strip_prefix("Bearer ").unwrap_or(v).trim().to_string())
+                .unwrap_or_default();
+            let body_token = s(body, "confirmer_token");
+            let confirmer = if !header_token.is_empty() {
+                authenticate_token(cfg, &header_token)
+            } else if !body_token.trim().is_empty() {
+                authenticate_token(cfg, &body_token)
+            } else if !s(body, "confirmer_session").trim().is_empty() {
+                authenticate_session(cfg, &s(body, "confirmer_session"))
+            } else { None };
+            let Some(confirmer) = confirmer else {
+                return err(403, "direct delete refused: confirmer must authenticate \
+                    with their own credentials (confirmer_token break-glass/OIDC JWT, \
+                    X-Confirmer-Authorization header, or confirmer_session); \
+                    a name-only confirmer is rejected");
+            };
+            // If a confirmer name is also supplied it must be the person
+            // who actually authenticated — never a different identity.
+            let claimed = s(body, "confirmer");
+            if !claimed.is_empty() && claimed != confirmer.username {
+                return err(403, "direct delete refused: confirmer name does not \
+                    match the authenticated confirmer identity");
             }
-            let confirmer_ok = cfg.users.iter().any(|u| u.username == confirmer
-                    && permitted(&u.role, "direct-delete"))
-                || cfg.oidc_state.shadow_by_username(&confirmer)
-                    .map(|u| permitted(&u.role, "direct-delete")).unwrap_or(false);
-            if !confirmer_ok {
-                return err(403, "direct delete refused: confirmer must be a known Admin/L3 user");
+            let actor = DirectDeleteParty::authenticated(
+                &user.username, &user.role, &user.auth_source);
+            let second = DirectDeleteParty::authenticated(
+                &confirmer.username, &confirmer.role, &confirmer.auth_source);
+            if let Err(e) = verify_direct_delete(&actor, &second, &s(body, "reason")) {
+                let status = if s(body, "reason").trim().is_empty() { 400 } else { 403 };
+                return err(status, e.replace("direct delete denied", "direct delete refused"));
             }
-            if s(body, "reason").trim().is_empty() {
-                return err(400, "direct delete refused: reason required (audited)");
-            }
-            err(503, "direct delete authorized (second-person ok) but ForgeSoT write is \
-                not configured in M4 lab; no delete performed")
+            // Record BOTH authenticated identities in the journal/audit
+            // before answering, even though the lab performs no delete.
+            let entry = match Journal::open(&cfg.journal_path).and_then(|mut j|
+                j.append("direct-delete", json!({
+                    "entity": s(body, "entity"), "object_id": s(body, "id"),
+                    "requester": user.username, "requester_role": user.role,
+                    "requester_auth_source": user.auth_source,
+                    "confirmer": confirmer.username, "confirmer_role": confirmer.role,
+                    "confirmer_auth_source": confirmer.auth_source,
+                    "reason": redact(&s(body, "reason")),
+                    "provenance": "direct, no ticket",
+                    "result": "not-performed-sot-not-configured"}))) {
+                Ok(e) => e,
+                Err(e) => return err(500, format!(
+                    "direct delete refused: journal/audit write failed: {e}")),
+            };
+            jresp(503, json!({
+                "error": "direct delete authorized (authenticated second-person ok) \
+                    but ForgeSoT write is not configured in M4 lab; no delete performed",
+                "requester": user.username, "requester_role": user.role,
+                "requester_auth_source": user.auth_source,
+                "confirmer": confirmer.username, "confirmer_role": confirmer.role,
+                "confirmer_auth_source": confirmer.auth_source,
+                "journal_seq": entry["seq"]}))
         }
         _ => err(404, format!("no route {method} {path_only}")),
     }
@@ -833,9 +908,9 @@ input,select{background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-ra
 <span class="badge warn">LAB — fixture adapters, NOT live molecule-new / ITSM / ForgeSoT write</span>
 <span id="who" class="badge">not signed in</span>
 <input id="token" type="password" placeholder="Break-glass token" size="26">
-<button onclick="login()">Sign in</button>
+<button data-action="login">Sign in</button>
 <a href="/auth/oidc/login"><button type="button">Login with Molecule</button></a>
-<button class="ghost" onclick="logout()">Logout</button></header>
+<button class="ghost" data-action="logout">Logout</button></header>
 <nav id="tabs"></nav><main id="main"></main>
 <script>
 const SCREENS=["Dashboard","Manual Run","Schedule","Diff","Conflicts & Tickets","Apply Queues","Baseline","Cables","Journal / Audit","Governance"];
@@ -844,11 +919,24 @@ const tok=()=>sessionStorage.getItem("pop_token")||"";
 async function api(m,p,b){const h={"Content-Type":"application/json"};if(tok())h["Authorization"]="Bearer "+tok();
  const r=await fetch(p,{method:m,headers:h,body:b?JSON.stringify(b):undefined});
  const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(r.status+" "+(d.error||"")); return d;}
-const esc=x=>String(x??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-function table(rows,cols){if(!rows.length)return "<p>None.</p>";return "<table><tr>"+cols.map(c=>"<th>"+c+"</th>").join("")+"</tr>"+
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function table(rows,cols){if(!rows.length)return "<p>None.</p>";return "<table><tr>"+cols.map(c=>"<th>"+esc(c)+"</th>").join("")+"</tr>"+
  rows.map(r=>"<tr>"+cols.map(c=>"<td>"+esc(r[c])+"</td>").join("")+"</tr>").join("")+"</table>";}
 function show(name){cur=name;document.querySelectorAll("#tabs button").forEach(b=>b.className=b.textContent===name?"":"ghost");render();}
-document.getElementById("tabs").innerHTML=SCREENS.map(s=>`<button class="ghost" onclick="show('${s}')">${s}</button>`).join("");
+document.getElementById("tabs").innerHTML=SCREENS.map(s=>`<button class="ghost" data-action="tab" data-screen="${esc(s)}">${esc(s)}</button>`).join("");
+document.addEventListener("click",e=>{const b=e.target.closest("[data-action]");if(!b)return;
+ const a=b.dataset.action;
+ if(a==="tab")show(b.dataset.screen);
+ else if(a==="login")login();
+ else if(a==="logout")logout();
+ else if(a==="run")act(()=>api("POST","/api/run",{}));
+ else if(a==="cycle")act(()=>api("POST","/api/cycle",{}));
+ else if(a==="schedule-save")act(()=>api("POST","/api/schedule",{interval_secs:+document.getElementById("iv").value,enabled:document.getElementById("en").checked}));
+ else if(a==="raise")raiseT(b.dataset.key);
+ else if(a==="sync-check")act(()=>api("POST","/api/items/sync-check",{key:b.dataset.key}));
+ else if(a==="snooze")snoozeI(b.dataset.key);
+ else if(a==="handoff")handoff();
+ else if(a==="baseline-plan")act(()=>api("POST","/api/baseline/plan",{serials:document.getElementById("serials").value.split(",").map(x=>x.trim()).filter(Boolean)}));});
 async function login(){sessionStorage.setItem("pop_token",document.getElementById("token").value.trim());render();}
 async function logout(){sessionStorage.removeItem("pop_token");
  try{await fetch("/auth/logout",{method:"POST"});}catch(e){} render();}
@@ -858,51 +946,51 @@ async function render(){const m=document.getElementById("main");
  try{const me=await api("GET","/api/me");
   document.getElementById("who").textContent=me.username+" · "+me.role+" · "+me.permissions.join(",");
   if(cur==="Dashboard"){const s=await api("GET","/api/status");
-   m.innerHTML=`<div class="grid"><div class="card">Cycle<div class="big">${s.cycle}</div></div>
-   <div class="card">Items<div class="big">${s.items_total}</div>${esc(JSON.stringify(s.items_by_class))}</div>
-   <div class="card">Tickets (fixture)<div class="big">${s.tickets_total}</div></div>
-   <div class="card">Cable proposals<div class="big">${s.cable_proposals}</div></div></div>
+   m.innerHTML=`<div class="grid"><div class="card">Cycle<div class="big">${esc(s.cycle)}</div></div>
+   <div class="card">Items<div class="big">${esc(s.items_total)}</div>${esc(JSON.stringify(s.items_by_class))}</div>
+   <div class="card">Tickets (fixture)<div class="big">${esc(s.tickets_total)}</div></div>
+   <div class="card">Cable proposals<div class="big">${esc(s.cable_proposals)}</div></div></div>
    <div class="card"><h3>Adapter health</h3>${table(Object.entries(s.adapters).map(([k,v])=>({adapter:k,state:v.state,note:v.note})),["adapter","state","note"])}</div>
    <div class="card"><h3>Rules</h3>${s.rules.map(r=>"<div>• "+esc(r)+"</div>").join("")}</div>`;}
   else if(cur==="Manual Run"){m.innerHTML=`<div class="card"><h3>Manual Run trigger</h3>
    <p>Run is <b>manual only, never scheduled</b>. Plan only — nothing applied, no ticket raised.</p>
-   <button onclick="act(()=>api('POST','/api/run',{}))">Run plan now</button>
-   <button class="ghost" onclick="act(()=>api('POST','/api/cycle',{}))">Run one diff/conflict cycle (read/plan only)</button></div>`;}
+   <button data-action="run">Run plan now</button>
+   <button class="ghost" data-action="cycle">Run one diff/conflict cycle (read/plan only)</button></div>`;}
   else if(cur==="Schedule"){const s=await api("GET","/api/schedule");
    m.innerHTML=`<div class="card"><h3>Schedule — Diff/Conflicts only</h3><pre>${esc(JSON.stringify(s,null,1))}</pre>
-   <label>Interval secs <input id="iv" type="number" value="${s.interval_secs}"></label>
+   <label>Interval secs <input id="iv" type="number" value="${esc(s.interval_secs)}"></label>
    <label><input id="en" type="checkbox" ${s.enabled?"checked":""}> enabled</label>
-   <button onclick="act(()=>api('POST','/api/schedule',{interval_secs:+document.getElementById('iv').value,enabled:document.getElementById('en').checked}))">Save (Admin/L3)</button>
+   <button data-action="schedule-save">Save (Admin/L3)</button>
    <p>Scheduled cycles never run/apply/baseline/raise tickets — server refuses such config.</p></div>`;}
   else if(cur==="Diff"){const d=await api("GET","/api/diff");
    m.innerHTML=`<div class="card"><h3>Diff</h3><p>${esc(d.label)}</p>${table(d.items,["serial","object","class","direction","state","age_cycles","detail"])}</div>`;}
   else if(cur==="Conflicts & Tickets"){const c=await api("GET","/api/conflicts");const t=await api("GET","/api/tickets");
    m.innerHTML=`<div class="card"><h3>Conflicts — sync locked till ticket approved</h3><p>${esc(c.note)}</p>
    ${c.items.map(i=>`<div class="card"><b>${esc(i.serial)} ${esc(i.object)}</b> ${esc(i.class)} · ${esc(i.state)} · ticket ${esc(i.ticket_id||"none — detected, awaiting your decision")}<br>
-   <button onclick="raiseT('${esc(i.dedup_key)}')">Approve &amp; Raise Ticket</button>
-   <button class="ghost" onclick="act(()=>api('POST','/api/items/sync-check',{key:'${esc(i.dedup_key)}'}))">Sync unlock check</button>
-   <button class="ghost" onclick="snoozeI('${esc(i.dedup_key)}')">Snooze</button></div>`).join("")||"<p>None.</p>"}</div>
+   <button data-action="raise" data-key="${esc(i.dedup_key)}">Approve &amp; Raise Ticket</button>
+   <button class="ghost" data-action="sync-check" data-key="${esc(i.dedup_key)}">Sync unlock check</button>
+   <button class="ghost" data-action="snooze" data-key="${esc(i.dedup_key)}">Snooze</button></div>`).join("")||"<p>None.</p>"}</div>
    <div class="card"><h3>Tickets (${esc(t.provider)})</h3>${table(t.tickets,["ticket_id","state","raiser","approver","direction"])}</div>`;}
   else if(cur==="Apply Queues"){const q=await api("GET","/api/queues");
    m.innerHTML=`<div class="card"><h3>Adaptor Sync → ForgeSoT</h3>${table(q.adaptor_sync,["serial","object","class","state","ticket_id"])}</div>
    <div class="card"><h3>ForgeCTM Push → device (human-confirmed only)</h3>${table(q.forgectm_push,["serial","object","class","state","age_cycles"])}
-   <button onclick="handoff()">Confirm selected drift handoff to ForgeCTM</button><p>${esc(q.note)}</p></div>`;}
+   <button data-action="handoff">Confirm selected drift handoff to ForgeCTM</button><p>${esc(q.note)}</p></div>`;}
   else if(cur==="Baseline"){m.innerHTML=`<div class="card"><h3>Baseline — enumerated serials, cap 20</h3>
    <p>No selectors, no whole-network. Plan only here; write needs ticket approval (M2 path).</p>
    <input id="serials" size="50" placeholder="SN002,SN003">
-   <button onclick="act(()=>api('POST','/api/baseline/plan',{serials:document.getElementById('serials').value.split(',').map(x=>x.trim()).filter(Boolean)}))">Baseline plan</button></div>`;}
+   <button data-action="baseline-plan">Baseline plan</button></div>`;}
   else if(cur==="Cables"){const c=await api("GET","/api/cables");
    m.innerHTML=`<div class="card"><h3>Cable proposals</h3><p>${esc(c.note)}</p>${table(c.proposals,["pair","protocol","state","warning","approval_required"])}</div>`;}
   else if(cur==="Journal / Audit"){const j=await api("GET","/api/journal");
    m.innerHTML=`<div class="card"><h3>Journal / audit</h3><p>Hash chain: ${esc(JSON.stringify(j.verify))} · ${esc(j.note)}</p>
    ${table(j.entries.slice(-40),["seq","kind","ticket_id","raiser","approver"])}</div>`;}
   else if(cur==="Governance"){const g=await api("GET","/api/governance");
-   m.innerHTML=`<div class="grid"><div class="card">% direct<div class="big">${g.pct_resolved_via_direct}%</div>
-   direct ${g.direct_write_or_delete_count} vs ticket-approved ${g.ticket_approved_count}</div>
-   <div class="card">Emergency unreconciled<div class="big">${g.emergency_unreconciled.length}</div></div>
-   <div class="card">Snoozed / events<div class="big">${g.snoozed} / ${g.snooze_events}</div>expiries ${g.snooze_expiries}</div>
-   <div class="card">Stale approvals<div class="big">${g.stale_approvals.length}</div>pending ${g.pending_tickets}</div>
-   <div class="card">Rejected-locked<div class="big">${g.rejected_locked}</div>voided ${g.approval_voided} · flap ${g.flap_escalated}</div></div>
+   m.innerHTML=`<div class="grid"><div class="card">% direct<div class="big">${esc(g.pct_resolved_via_direct)}%</div>
+   direct ${esc(g.direct_write_or_delete_count)} vs ticket-approved ${esc(g.ticket_approved_count)}</div>
+   <div class="card">Emergency unreconciled<div class="big">${esc(g.emergency_unreconciled.length)}</div></div>
+   <div class="card">Snoozed / events<div class="big">${esc(g.snoozed)} / ${esc(g.snooze_events)}</div>expiries ${esc(g.snooze_expiries)}</div>
+   <div class="card">Stale approvals<div class="big">${esc(g.stale_approvals.length)}</div>pending ${esc(g.pending_tickets)}</div>
+   <div class="card">Rejected-locked<div class="big">${esc(g.rejected_locked)}</div>voided ${esc(g.approval_voided)} · flap ${esc(g.flap_escalated)}</div></div>
    <div class="card"><pre>${esc(JSON.stringify(g,null,1))}</pre></div>`;}
  }catch(e){m.innerHTML=`<div class="card"><h3>Sign in required</h3><p>${esc(e.message)}</p>
   <p>Use <b>Login with Molecule</b> (SSO) above, or paste a break-glass token. The local admin token signs in as <b>breakglass-admin</b>; Molecule SSO <b>admin</b> is a separate user. Roles: Admin/L3 direct, L2/L1/Operator approval-only, Viewer read-only, adaptor neither. Enforcement is server-side.</p></div>`;}}

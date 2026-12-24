@@ -154,11 +154,21 @@ def main():
         check("baseline enumerated plan", s == 200 and d["per_device_atomic"] is True)
         # direct write/delete gates (authorized but not configured = 503, no write)
         s, _ = req(B, toks["l3-priya"], "POST", "/api/direct-delete",
-                   {"confirmer": "l3-priya", "reason": "r"})
+                   {"confirmer": "admin-a", "reason": "r"})
+        check("direct-delete name-only confirmer 403", s == 403)
+        s, _ = req(B, toks["l3-priya"], "POST", "/api/direct-delete",
+                   {"confirmer": "l3-priya", "confirmer_token": toks["l3-priya"],
+                    "reason": "r"})
         check("direct-delete self-confirm 403", s == 403)
+        s, _ = req(B, toks["l3-priya"], "POST", "/api/direct-delete",
+                   {"confirmer": "l2-raj", "confirmer_token": toks["l2-raj"],
+                    "reason": "r"})
+        check("direct-delete non-Admin/L3 confirmer 403", s == 403)
         s, d = req(B, toks["l3-priya"], "POST", "/api/direct-delete",
-                   {"confirmer": "admin-a", "reason": "lab cleanup"})
-        check("direct-delete second-person ok, SoT not configured 503", s == 503)
+                   {"confirmer": "admin-a", "confirmer_token": toks["admin-a"],
+                    "reason": "lab cleanup"})
+        check("direct-delete authenticated second-person ok, SoT not configured 503",
+              s == 503 and d["confirmer"] == "admin-a")
         s, _ = req(B, toks["admin-a"], "POST", "/api/direct-write", {})
         check("direct-write reason required", s == 400)
         # cables, journal, governance, diff
